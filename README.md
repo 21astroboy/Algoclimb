@@ -300,6 +300,8 @@ See the [deployment guide](docs/deployment.md) for configuration, backups and re
 
 Use `/workspace` for invitations, API keys, personal sets and history. The owner chooses each teacher's allowed sections, reviews requests and can suspend access immediately or after current classes. Removing access preserves historical attribution and transfers personal sets to the owner.
 
+In **Feedback & requests → New request**, choose an existing subject by name to request access, or choose one of your eligible personal sets by name to request publication.
+
 API keys are issued under **API keys**, expire after 24 hours and use `Authorization: Bearer <key>`. Endpoints: `/api/v1/sessions`, `/api/v1/sessions/{id}`, and the `results`, `answers`, `attendance`, `events` subresources. Teachers only access owned sessions in currently permitted subjects; the owner can access historical sessions. Legacy master-key issuance at `/developers` is disabled after owner setup.
 
 Geolocation uses the browser's location permission, **HTTPS**, coordinates and reported accuracy, not IP geolocation. Ordinary VPN use need not change device GPS, but IP fallback or spoofing extensions can affect results. Imprecise/unavailable readings need manual review; attendance never blocks answering or reconnection. This is a supporting presence signal, not an anti-spoofing guarantee.

@@ -201,12 +201,12 @@ For endpoints/examples, see [the workspace and API guide](workspace.md#read-only
 
 Open **Feedback & requests → New request**:
 
-| Type | What to put in Title |
+| Type | What to enter or select |
 | --- | --- |
 | **Feedback / report a problem** | A short summary; describe steps and approximate time in Message. |
-| **Access to existing subject** | Exact subject ID: `algorithms`, `oop`, `graphs`, `db` or `nn`. |
+| **Access to existing subject** | Choose a subject by name. The list includes subjects you can request access to. |
 | **Propose new subject** | The proposed discipline's name and why it is needed. |
-| **Publish my set for everyone** | Your personal set ID shown in the library, such as `personal-…`, rather than its display title. |
+| **Publish my set for everyone** | Choose a set such as **OOP · Week 2**. The list includes your personal sets in subjects you can currently access. |
 
 The same section shows status and the owner's reply. Approving existing-subject access grants that subject. New subjects currently require a separate catalogue change by an administrator/developer; approving a proposal does not create one automatically.
 

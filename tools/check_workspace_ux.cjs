@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
+const screenshotDir = process.env.WORKSPACE_UX_SCREENSHOT_DIR || '/tmp';
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH || undefined,
@@ -12,11 +13,21 @@ const root = path.resolve(__dirname, '..');
   try {
     const p = await browser.newPage({ viewport: { width: 1440, height: 1200 } });
     const errors = [];
+    const sentRequests = [];
+    let personalSets = [{ id: 'personal-demo', section: 'oop', title: 'Week 2' }];
     p.on('pageerror', (e) => errors.push(e.message));
     await p.route('https://climb.test/**', async (route) => {
       const url = new URL(route.request().url());
       const pathname = url.pathname;
       if (pathname.startsWith('/api/workspace')) {
+        if (pathname.endsWith('/requests/options'))
+          return route.fulfill({
+            json: { sections: { graphs: 'Graphs', oop: 'OOP' }, sets: personalSets },
+          });
+        if (pathname.endsWith('/requests') && route.request().method() === 'POST') {
+          sentRequests.push(route.request().postDataJSON());
+          return route.fulfill({ json: { ok: true } });
+        }
         const data = pathname.endsWith('/me')
           ? {
               id: 'demo',
@@ -119,7 +130,7 @@ const root = path.resolve(__dirname, '..');
     await p.locator('#geoRadius').waitFor({ state: 'hidden' });
     await p.locator('#sessionTitle').fill('Graphs · Seminar 5');
     await p.locator('summary').click();
-    await p.screenshot({ path: '/tmp/algoclimb-session-setup-desktop.png' });
+    await p.screenshot({ path: path.join(screenshotDir, 'algoclimb-session-setup-desktop.png') });
     await p.keyboard.press('Escape');
     assert.equal(await p.getByRole('dialog').count(), 0);
     assert.equal(await p.locator('#app').evaluate((el) => el.inert), false);
@@ -127,7 +138,52 @@ const root = path.resolve(__dirname, '..');
     await p.evaluate(() => configure());
     await p.locator('summary').click();
     assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await p.screenshot({ path: '/tmp/algoclimb-session-setup-mobile.png' });
+    await p.screenshot({ path: path.join(screenshotDir, 'algoclimb-session-setup-mobile.png') });
+    await p.keyboard.press('Escape');
+    await p.getByRole('button', { name: 'Feedback & requests', exact: true }).click();
+    for (const width of [1440, 390]) {
+      await p.setViewportSize({ width, height: 844 });
+      await p.getByRole('button', { name: 'New request', exact: true }).click();
+      const dialog = p.getByRole('dialog', { name: 'Send a request' });
+      await dialog.getByLabel('Problem title', { exact: true }).fill('Problem draft');
+      const kind = dialog.getByLabel('Request type');
+      await kind.selectOption('subject_access');
+      await dialog.getByLabel('Existing subject').selectOption({ label: 'OOP' });
+      await kind.selectOption('new_subject');
+      await dialog.getByLabel('New subject name').fill('Physics');
+      await kind.selectOption('feedback');
+      assert.equal(
+        await dialog.getByLabel('Problem title', { exact: true }).inputValue(),
+        'Problem draft'
+      );
+      await kind.selectOption('publish');
+      await dialog
+        .getByLabel('Personal set', { exact: true })
+        .selectOption({ label: 'OOP · Week 2' });
+      await dialog.getByLabel('Message', { exact: true }).fill('Please review');
+      assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+      await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+      await dialog.waitFor({ state: 'hidden' });
+    }
+    assert.deepEqual(
+      sentRequests,
+      Array(2).fill({
+        kind: 'publish',
+        set_id: 'personal-demo',
+        message: 'Please review',
+      })
+    );
+    personalSets = [];
+    await p.getByRole('button', { name: 'Русский', exact: true }).click();
+    await p.getByRole('button', { name: 'Новая заявка', exact: true }).click();
+    await p.getByLabel('Тип заявки').selectOption('publish');
+    await p.getByText('У вас нет личных наборов в доступных предметах.', { exact: true }).waitFor();
+    assert(
+      await p
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Отправить', exact: true })
+        .isDisabled()
+    );
     assert.deepEqual(errors, []);
     console.log(
       'Workspace UX: hover, pressed state, back, logo, nested report navigation, tab-leave counters, form and mobile layout passed'
