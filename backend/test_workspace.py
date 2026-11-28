@@ -167,9 +167,7 @@ class WorkspaceTests(unittest.TestCase):
         approve(week, "Updated reply").raise_for_status()
         approve(set_ids["legacy"]).raise_for_status()
         self.assertEqual(approve(set_ids["shared"]).status_code, 400)
-        db._exec(
-            "UPDATE teacher_sets SET owner_id=? WHERE id=?", (other["id"], set_ids["legacy"])
-        )
+        db._exec("UPDATE teacher_sets SET owner_id=? WHERE id=?", (other["id"], set_ids["legacy"]))
         self.assertEqual(approve(set_ids["legacy"], "After transfer").status_code, 400)
         db._exec(
             "UPDATE teacher_sets SET owner_id=? WHERE id=?", (other["id"], set_ids["transferred"])
