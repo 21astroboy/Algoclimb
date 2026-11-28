@@ -51,7 +51,7 @@ def text(body, key, maximum=160):
     return value.strip()
 
 
-def publication_sets(owner):
+def publication_sets(owner, visibility="personal"):
     if not owner or not owner["active"]:
         return []
     sections = ac.sections(owner)
@@ -59,8 +59,8 @@ def publication_sets(owner):
         row
         for row in db._all(
             """SELECT id, section, title FROM teacher_sets
-               WHERE owner_id=? AND visibility='personal' ORDER BY section, title, id""",
-            (owner["id"],),
+               WHERE owner_id=? AND visibility=? ORDER BY section, title, id""",
+            (owner["id"], visibility),
         )
         if row["section"] in catalog.SECTIONS and row["section"] in sections
     ]
@@ -733,12 +733,15 @@ def register(app, rooms, new_room, teacher_key):
                     (json.dumps(sorted(set(target["sections"] + [r["title"]]))), target["id"]),
                 )
             if status == "approved" and r["kind"] == "publish":
-                if not any(row["id"] == r["title"] for row in publication_sets(target)):
+                already_approved = r["status"] == "approved"
+                visibility = "shared" if already_approved else "personal"
+                if not any(row["id"] == r["title"] for row in publication_sets(target, visibility)):
                     raise HTTPException(400, "The requested personal set is no longer available.")
-                db._conn.execute(
-                    "UPDATE teacher_sets SET visibility='shared' WHERE id=? AND owner_id=?",
-                    (r["title"], r["owner_id"]),
-                )
+                if not already_approved:
+                    db._conn.execute(
+                        "UPDATE teacher_sets SET visibility='shared' WHERE id=? AND owner_id=?",
+                        (r["title"], r["owner_id"]),
+                    )
             db._conn.execute(
                 "UPDATE teacher_requests SET status=?,reply=? WHERE id=?",
                 (status, str(body.get("reply", ""))[:4000], iid),
