@@ -2,13 +2,13 @@
 
 [Русский](teacher-guide.ru.md) · [README](../README.md) · [Accounts, permissions and API](workspace.md)
 
-The interface is English; questions, options and explanations may use Russian or any other language. Button names below match the current workspace.
+The workspace defaults to English. Select **Русский** on the sign-in screen or in the sidebar to switch to Russian, and **English** to switch back. The choice survives reloads in that browser. Switching keeps your current selection and open form values. Question text, answers, names and session titles keep their original wording.
 
 ## Your first class
 
 1. Sign in at `/workspace` with your personal login and password.
 2. Open **Question library**, select a subject, use **Clear selection**, then **Select set** for the intended question set.
-3. Choose **Configure session**. Enter a title, group number, feedback policy and optional location attendance settings.
+3. Choose **Configure session**. Enter a title, group number and feedback policy. Set timing and location attendance if needed.
 4. Select **Open lobby**. Show the room QR using **Project join screen** and wait for students to join.
 5. Select **Start session**. Follow **Class climb** and use the session controls as needed.
 6. Afterwards, open **My sessions → Report**, review scores and attendance, and select **Export CSV**.
@@ -40,6 +40,8 @@ For a forgotten password, contact the owner for a single-use recovery link valid
 
 Subject access does not automatically expose other teachers' classes in that subject. Teachers normally see their own reports; the owner can grant read-only access to a particular report without transferring room controls.
 
+Select **AlgoClimb** to return to **Overview**. **← Back** returns to the previous section while the room continues running. In a report, it returns from a student or question to its list, from a report tab to its overview, and from the overview to the report list. Use **← Back / Close** or Escape to dismiss a dialog. Keyboard focus returns to the opening control when possible.
+
 ## Choosing questions
 
 In **Question library**, choose Algorithms, OOP, Graphs, DB or NN. Only permitted subjects are visible. Subjects contain shared and personal sets; an empty subject has no questions yet.
@@ -48,13 +50,17 @@ In **Question library**, choose Algorithms, OOP, Graphs, DB or NN. Only permitte
 | --- | --- |
 | **Preview questions** | Show that set's questions in the table. |
 | **Preview → Add to selection** | Read a question and add it to the selection. |
-| **Select set** | Add all questions in that set. |
+| **Select set** | Add all questions in that set that match the current search and applied filters. |
 | Question checkboxes | Add/remove individual questions. |
 | **Clear selection** | Remove all accumulated selections. |
 | **Search / Clear search** | Search question titles/text or reset the search. |
 | **Configure session** | Prepare the classroom using your selection. |
 
 **Selection is cumulative.** Changing subjects or previewing a different set does not clear it. Before a new class, use **Clear selection** and verify the selected count. If you select nothing, the server uses the teacher's available bank, not just the subject currently displayed.
+
+The selected count updates immediately when you check or uncheck a question. Open **Advanced filters** to narrow the table by **Question type**, **Difficulty** (levels 1–3) or **Source** (**Built-in bank** or **Saved JSON sets**). Use **Apply filters** to apply your choices or **Reset filters** to clear these three filters.
+
+Set **Random sample size** to a whole number from 1 to 500 and select **Preview random sample**. The preview lists titles drawn from the current subject, set (if selected), search and applied filters. If too few questions match, reduce the size or change the filters. **Add to selection** merges the sample with your existing selection without duplicates. **Replace selection** keeps only the sample. Either action must leave at most 500 selected questions. Closing the preview leaves the selection as it was.
 
 ## Uploading a JSON bank
 
@@ -104,7 +110,11 @@ The **Prepare session** dialog contains:
 | **Check attendance by location** | Optional presence check around the teacher's position. |
 | **Attendance radius (meters)** | The radius used when location attendance is enabled. |
 
-**Open lobby** admits students but does not start questions. **Start session** starts the class.
+Check the bank summary at the top of **Prepare session**. Under **Time per question type (optional)**, enter whole seconds (5–3600) separately for multiple choice, graph building, traversal/ordering, sorting and fill blanks. A blank field keeps the question’s JSON `timeLimit` or the platform default. An override takes priority for this room and affects both the countdown and the speed bonus. Saved settings survive reconnects and server recovery.
+
+Select **Open lobby** to save settings and admit students. To make changes before starting, return to **Question library → Configure session** while the lobby is open. The saved settings are prefilled. Select **Open lobby** again to save the changes. **Start session** begins the quiz and locks the timing settings.
+
+![Session setup with optional timing](images/en/workspace-session-setup.png)
 
 Use the QR/link in **Student access**. **Project join screen** opens a separate window with the join information; allow pop-ups for the site if necessary. This is the join display, not a broadcast of all private teacher controls. **Copy join link** copies the link for this particular room.
 
@@ -178,14 +188,16 @@ Open **My sessions → Report**, or choose a report under **Analytics**. A finis
 
 The student report compares submitted/correct answers, response time and points for each recorded question. Use **Incorrect**, **No answer** and **Correct** filters to review errors. **Question statistics** opens everyone's answers to that question.
 
-In **Connections**, `tableave` records the page becoming hidden while a question was displayed. App switching or locking a phone can also cause it. An event may not arrive if the connection is lost; time spent away is not currently recorded. Treat it as an observation, not proof of cheating.
+In **Accuracy by question**, the bar label is the percentage correct among submitted answers. The question number appears below the bar. Hover over or focus a bar to see the full title and correct/submitted count, and select it to inspect answers. An em dash means zero submissions. Long charts scroll horizontally.
 
-**Export CSV** offers:
+During a session, the round header and **Participants** show tab-leave counts. Saved **Leaderboard**, **Students** and individual student reports show counts, and **Connections** lists timestamped **Tab left** events. An event can be sent when a joined student hides the page while a question is displayed and the connection is open. Switching apps, minimizing the browser or locking a phone can trigger it. Offline exits and lobby or finished screens are excluded. The count measures recorded visibility changes and gives no duration or evidence of intent. Practice sessions have no ordinary saved history, and older reports may lack events.
+
+**Export CSV** includes rank, student, score and attendance status. Choose an export scope.
 
 - **All participants · CSV**: all final results.
 - **Confirmed / in-zone only · CSV**: manually confirmed or in-zone participants only.
 
-The filtered export excludes `needs review` until manually confirmed. Legacy sessions may lack complete question snapshots or answer text; reports only show data actually retained.
+The filtered export excludes `needs review` until manually confirmed. The filename includes the session title, group/stream when available, session date, ID and export scope (`all` or `attendance`). For example, `algoclimb_Graphs Stream 2_group-2_2026-11-28_44_all.csv`. Legacy sessions may lack complete question snapshots or answer text; reports only show data actually retained.
 
 **Repeat** selects questions still available in your library and opens preparation for a new room. It does not resume the previous game. Check the selected count and composition before repeating: unavailable questions are omitted. Reupload temporary banks, or choose another set, if the original questions are missing or no longer permitted.
 
@@ -226,41 +238,10 @@ The same section shows status and the owner's reply. Approving existing-subject 
 
 **Close room** closes admission and removes the live room without deleting saved results. Review attendance first. Finished rooms automatically release their live state after 24 hours; reports remain.
 
+[Repository layout audit](repository-layout.md).
+
 ## Owner-only actions
 
 Under **Administration → Invite teacher**, the owner enters an email and subjects, creates a link and privately sends it to the colleague. No email is automatically sent. **Teachers → Manage** changes permissions, issues recovery, revokes credentials, suspends now/after class, or removes access and transfers personal sets to the owner.
 
 For a particular report, choose **Report → Share report**, enter the teacher email and report subjects, then **Grant view access**. This also works with an invitation awaiting activation. **Revoke view access** removes the grant. Room control stays with the owner. Administration is hidden from teachers and protected by server-side role checks.
-
-### Optional question timing
-
-In **Prepare session → Time per question type (optional)**, set whole seconds (5–3600) separately for multiple choice, graph building, traversal/ordering, sorting and fill blanks. Leave any field blank to use that question’s `timeLimit` or the platform default. A session override takes priority over the JSON value, affects both the countdown and speed bonus, survives reconnection/server recovery, and cannot be changed after starting. Other sessions and the question bank stay unchanged.
-
-### Navigation and controls
-
-Click **AlgoClimb** to return to Overview. Each section has **← Back**; report detail returns to its student/question list, and the report overview returns to the report list. Going back does not stop the class. Dialogs close with **← Back / Close** or Escape. Keyboard focus stays inside the dialog and returns to its trigger when possible.
-
-Buttons have distinct backgrounds, hover and pressed states, a keyboard focus outline and busy feedback. Session preparation groups class details, optional timing and optional attendance; location fields appear only when enabled. A summary shows the selected bank. **Open lobby** prepares the room; **Start** begins the quiz.
-
-### Where to see tab leaves
-
-The live participant cards show **tab leaves**. Saved **Leaderboard**, **Students**, individual student reports and **Connections** show the counts/events. A tab leave is recorded when a joined student hides the page while a question is displayed and their WebSocket is open. It also includes switching apps or minimizing the browser. It is not proof of cheating, does not measure absence duration and cannot reliably report an exit while offline. Practice sessions do not create ordinary saved history; legacy reports may have no events.
-
-![Session setup with optional timing](images/en/workspace-session-setup.png)
-
-The **Accuracy by question** chart shows the percentage above each bar and the question number below. Hover/focus for the full title and correct/submitted count; select the bar to inspect answers. An em dash means no submissions. Long charts scroll horizontally.
-
-### Language, selection and random samples
-
-Use **Русский / English** in the teacher sidebar (also on the sign-in screen). The preference survives reloads.
-Question text, names and session titles stay in their original language; switching retains the current question selection.
-The **selected** counter updates immediately when individual question checkboxes change.
-
-In **Question library → Advanced filters**, optionally narrow by type, difficulty and source, then apply.
-Topics remain removed. Choose a **Random sample size** and **Preview random sample**: sampling uses only the
-current subject, set, search and filters. You can **Add to selection** or **Replace selection**, or close without changes.
-The preview never silently takes questions from another area; reduce N if fewer questions match. The session maximum is 500.
-
-CSV filenames include the session title (including your own “поток 1/2” text), explicit group/stream, date,
-session ID and export scope. Example: `algoclimb_Графы поток 2_group-2_2026-11-28_44_all.csv`.
-[Repository layout audit](repository-layout.md).
