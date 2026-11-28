@@ -119,7 +119,7 @@ async function api(path, body, method) {
   }
   if (!r.ok)
     throw new Error(
-      typeof data.detail === 'string' ? data.detail : tx('Please check the form fields.')
+      typeof data.detail === 'string' ? tx(data.detail) : tx('Please check the form fields.')
     );
   return data;
 }
@@ -1429,11 +1429,11 @@ function requestsView() {
 }
 function requestTable() {
   return table(
-    [tx('Type'), tx('Title'), tx('Message'), tx('Status'), tx('Reply'), ''],
+    [tx('Type'), tx('Request target'), tx('Message'), tx('Status'), tx('Reply'), ''],
     requests.map((r) =>
       tr([
         esc(r.kind),
-        esc(r.title),
+        esc(r.target_label || r.title),
         esc(r.message),
         badge(r.status),
         esc(r.reply),
@@ -1442,7 +1442,19 @@ function requestTable() {
     )
   );
 }
-function newRequest() {
+async function newRequest() {
+  const options = await api('/requests/options');
+  const subjects = Object.entries(options.sections);
+  const sets = options.sets.map(({ id, section, title }) => [
+    id,
+    `${options.sections[section]} · ${title}`,
+  ]);
+  const targets = {
+    feedback: 'requestTitle',
+    subject_access: 'requestSection',
+    new_subject: 'requestSubjectName',
+    publish: 'requestSet',
+  };
   modal(
     tx('Send a request'),
     ui`${field(
@@ -1455,21 +1467,40 @@ function newRequest() {
         ['publish', tx('Publish my set for everyone')],
       ],
       'feedback'
-    )}${input('requestTitle', tx('Title / subject ID / personal set ID'))}<p class="muted">Subject IDs: algorithms, oop, graphs, db, nn. For publication use your set ID shown in Administration or the library.</p><label for="requestMessage">Message</label><textarea id="requestMessage" class="full" rows="4"></textarea>${formError()}${button(
+    )}<div data-request-target="feedback">${input('requestTitle', tx('Problem title'))}</div>
+    <div data-request-target="subject_access" hidden>${field('requestSection', tx('Existing subject'), [['', tx('Choose a subject')], ...subjects], '')}</div>
+    <div data-request-target="new_subject" hidden>${input('requestSubjectName', tx('New subject name'))}</div>
+    <div data-request-target="publish" hidden>${sets.length ? field('requestSet', tx('Personal set'), [['', tx('Choose a personal set')], ...sets], '') : ui`<p class="muted">${esc(tx('You have no personal sets in subjects you can access.'))}</p>`}</div>
+    <label for="requestMessage">Message</label><textarea id="requestMessage" class="full" rows="4" required></textarea>${formError()}<div id="requestActions">${button(
       tx('Send'),
       () =>
         formTask(async () => {
-          await api('/requests', {
-            kind: $('requestKind').value,
-            title: $('requestTitle').value,
-            message: $('requestMessage').value,
-          });
+          const kind = $('requestKind').value;
+          const target = $(targets[kind]);
+          const message = $('requestMessage');
+          if (!target?.reportValidity() || !message.reportValidity()) return;
+          const key = { subject_access: 'section_id', publish: 'set_id' }[kind] || 'title';
+          await api('/requests', { kind, [key]: target.value, message: message.value });
           closeModal();
           await navigate('requests');
         }),
       true
-    )}`
+    )}</div>`
   );
+  for (const id of ['requestSection', 'requestSet']) {
+    const select = $(id);
+    if (select) select.required = true;
+  }
+  $('requestKind').addEventListener('change', ({ target }) => {
+    $('overlay')
+      .querySelectorAll('[data-request-target]')
+      .forEach((group) => {
+        group.hidden = group.dataset.requestTarget !== target.value;
+      });
+    $('requestActions').querySelector('button').disabled =
+      target.value === 'publish' && !sets.length;
+    $('formError').hidden = true;
+  });
 }
 function adminView() {
   if (!adminData) return '';
@@ -1616,7 +1647,7 @@ function manage(u) {
 function resolveRequest(r) {
   modal(
     tx('Review request'),
-    ui`<p>${esc(r.kind)} · ${esc(r.title)}</p><p>${esc(r.message)}</p>${field(
+    ui`<p>${esc(r.kind)} · ${esc(r.target_label || r.title)}</p><p>${esc(r.message)}</p>${field(
       'requestStatus',
       tx('Decision'),
       [

@@ -51,6 +51,30 @@ def text(body, key, maximum=160):
     return value.strip()
 
 
+def publication_sets(owner, visibility="personal"):
+    if not owner or not owner["active"]:
+        return []
+    sections = ac.sections(owner)
+    return [
+        row
+        for row in db._all(
+            """SELECT id, section, title FROM teacher_sets
+               WHERE owner_id=? AND visibility=? ORDER BY section, title, id""",
+            (owner["id"], visibility),
+        )
+        if row["section"] in catalog.SECTIONS and row["section"] in sections
+    ]
+
+
+def request_target_label(row):
+    if row["kind"] == "subject_access":
+        return catalog.SECTIONS.get(row["title"], row["title"])
+    if row["kind"] == "publish" and row["set_title"] is not None:
+        section = row["set_section"]
+        return f"{catalog.SECTIONS.get(section, section)} · {row['set_title']}"
+    return row["title"]
+
+
 def email(body):
     value = text(body, "email", 254).lower()
     if "@" not in value or " " in value:
@@ -510,29 +534,46 @@ def register(app, rooms, new_room, teacher_key):
     @app.get("/api/workspace/requests")
     async def requests(request: Request):
         u = ac.current(request)
-        return (
-            db._all("SELECT * FROM teacher_requests ORDER BY id DESC LIMIT 200")
-            if u["role"] == "admin"
-            else db._all(
-                "SELECT * FROM teacher_requests WHERE owner_id=? ORDER BY id DESC LIMIT 200",
-                (u["id"],),
-            )
-        )
+        is_admin = u["role"] == "admin"
+        query = """SELECT r.*, s.title AS set_title, s.section AS set_section
+                   FROM teacher_requests r LEFT JOIN teacher_sets s
+                   ON r.kind='publish' AND r.title=s.id AND (r.owner_id=s.owner_id OR ?)"""
+        args = (is_admin,) if is_admin else (is_admin, u["id"])
+        if not is_admin:
+            query += " WHERE r.owner_id=?"
+        rows = db._all(query + " ORDER BY r.id DESC LIMIT 200", args)
+        for row in rows:
+            row["target_label"] = request_target_label(row)
+            del row["set_title"], row["set_section"]
+        return rows
+
+    @app.get("/api/workspace/requests/options")
+    async def request_options(request: Request):
+        u = ac.current(request)
+        return {"sections": catalog.SECTIONS, "sets": publication_sets(u)}
 
     @app.post("/api/workspace/requests")
     async def submit_request(request: Request):
-        u = ac.current(request)
+        ac.current(request)
         body = await read_json(request)
+        # Permissions can change while the request body is being read.
+        u = ac.current(request)
         kind = body.get("kind")
         if kind not in ("feedback", "subject_access", "new_subject", "publish"):
             raise HTTPException(400, "Invalid request type.")
-        if kind == "publish" and not db._all(
-            "SELECT 1 FROM teacher_sets WHERE id=? AND owner_id=?", (body.get("title"), u["id"])
-        ):
-            raise HTTPException(400, "Choose one of your personal set IDs.")
+        if kind == "subject_access":
+            title = text(body, "section_id" if "section_id" in body else "title")
+            if title not in catalog.SECTIONS:
+                raise HTTPException(400, "Choose an existing subject.")
+        elif kind == "publish":
+            title = text(body, "set_id" if "set_id" in body else "title")
+            if not any(row["id"] == title for row in publication_sets(u)):
+                raise HTTPException(400, "Choose an available personal set.")
+        else:
+            title = text(body, "title")
         db._exec(
             "INSERT INTO teacher_requests(owner_id,kind,title,message,created) VALUES(?,?,?,?,?)",
-            (u["id"], kind, text(body, "title"), text(body, "message", 4000), int(time.time())),
+            (u["id"], kind, title, text(body, "message", 4000), int(time.time())),
         )
         return {"ok": True}
 
@@ -672,8 +713,9 @@ def register(app, rooms, new_room, teacher_key):
 
     @app.post("/api/workspace/admin/requests/{iid}")
     async def resolve(iid: int, request: Request):
-        u = ac.current(request, True)
+        ac.current(request, True)
         body = await read_json(request)
+        u = ac.current(request, True)
         status = body.get("status")
         if status not in ("approved", "declined", "needs_information", "resolved"):
             raise HTTPException(400, "Invalid request status.")
@@ -681,25 +723,29 @@ def register(app, rooms, new_room, teacher_key):
         if not rows:
             raise HTTPException(404, "Request not found.")
         r = rows[0]
-        if status == "approved" and r["kind"] == "subject_access":
-            target = ac.user(r["owner_id"])
-            if r["title"] not in catalog.SECTIONS:
-                raise HTTPException(
-                    400, "Request title must be a section ID: algorithms, oop, graphs, db or nn."
+        target = ac.user(r["owner_id"]) if status == "approved" else None
+        with db._lock, db._conn:
+            if status == "approved" and r["kind"] == "subject_access":
+                if not target or r["title"] not in catalog.SECTIONS:
+                    raise HTTPException(400, "Choose an existing subject.")
+                db._conn.execute(
+                    "UPDATE users SET sections=? WHERE id=?",
+                    (json.dumps(sorted(set(target["sections"] + [r["title"]]))), target["id"]),
                 )
-            db._exec(
-                "UPDATE users SET sections=? WHERE id=?",
-                (json.dumps(sorted(set(target["sections"] + [r["title"]]))), target["id"]),
+            if status == "approved" and r["kind"] == "publish":
+                already_approved = r["status"] == "approved"
+                visibility = "shared" if already_approved else "personal"
+                if not any(row["id"] == r["title"] for row in publication_sets(target, visibility)):
+                    raise HTTPException(400, "The requested personal set is no longer available.")
+                if not already_approved:
+                    db._conn.execute(
+                        "UPDATE teacher_sets SET visibility='shared' WHERE id=? AND owner_id=?",
+                        (r["title"], r["owner_id"]),
+                    )
+            db._conn.execute(
+                "UPDATE teacher_requests SET status=?,reply=? WHERE id=?",
+                (status, str(body.get("reply", ""))[:4000], iid),
             )
-        if status == "approved" and r["kind"] == "publish":
-            db._exec(
-                "UPDATE teacher_sets SET visibility='shared' WHERE id=? AND owner_id=?",
-                (r["title"], r["owner_id"]),
-            )
-        db._exec(
-            "UPDATE teacher_requests SET status=?,reply=? WHERE id=?",
-            (status, str(body.get("reply", ""))[:4000], iid),
-        )
         ac.audit(u["id"], "request_" + status, str(iid))
         return {"ok": True}
 

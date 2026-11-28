@@ -77,6 +77,10 @@ class WorkspaceTests(unittest.TestCase):
         self.addCleanup(client.close)
         return client, r.json(), token
 
+    def setUp(self):
+        # Every TestClient shares one synthetic address across test methods.
+        workspace._ATTEMPTS.clear()
+
     def test_owner_can_sign_in_with_username_without_email(self):
         alias = "owner-" + secrets.token_hex(8)
         db._exec("UPDATE users SET email=? WHERE id=?", (alias, self.uid))
@@ -90,6 +94,110 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(r.json()["id"], self.uid)
         finally:
             db._exec("UPDATE users SET email=? WHERE id=?", (self.uid + "@example.org", self.uid))
+
+    def test_request_targets_and_publication_rechecks(self):
+        teacher, owner, _ = self.teacher(["oop"])
+        other_teacher, other, _ = self.teacher(["oop"])
+        path = "/api/workspace/requests"
+        set_ids = {}
+        for key, uid, section, visibility in (
+            ("week", owner["id"], "oop", "personal"),
+            ("legacy", owner["id"], "oop", "personal"),
+            ("revoked", owner["id"], "oop", "personal"),
+            ("transferred", owner["id"], "oop", "personal"),
+            ("foreign", other["id"], "oop", "personal"),
+            ("restricted", owner["id"], "graphs", "personal"),
+            ("shared", owner["id"], "oop", "shared"),
+        ):
+            sid = set_ids[key] = "personal-" + secrets.token_hex(8)
+            db._exec(
+                "INSERT INTO teacher_sets VALUES(?,?,?,?,?,?)",
+                (sid, uid, section, "Week 2", "[]", visibility),
+            )
+
+        options = teacher.get(path + "/options").json()
+        self.assertEqual(options["sections"]["graphs"], "Graphs")
+        self.assertEqual(
+            {s["id"] for s in options["sets"]},
+            {set_ids[key] for key in ("week", "legacy", "revoked", "transferred")},
+        )
+        self.assertTrue(all(set(s) == {"id", "section", "title"} for s in options["sets"]))
+
+        def submit(kind, **target):
+            return teacher.post(path, json={"kind": kind, "message": "Please review", **target})
+
+        self.assertEqual(submit("subject_access", section_id="unknown").status_code, 400)
+        submit("subject_access", section_id="graphs").raise_for_status()
+        for key in ("foreign", "restricted", "shared"):
+            self.assertEqual(submit("publish", set_id=set_ids[key]).status_code, 400)
+        for key in ("week", "revoked", "transferred"):
+            submit("publish", set_id=set_ids[key]).raise_for_status()
+        db._exec(
+            "INSERT INTO teacher_requests(owner_id,kind,title,message,created) VALUES(?,?,?,?,?)",
+            (owner["id"], "publish", set_ids["legacy"], "Legacy request", 0),
+        )
+        db._exec(
+            "INSERT INTO teacher_requests(owner_id,kind,title,message,created) VALUES(?,?,?,?,?)",
+            (owner["id"], "publish", set_ids["shared"], "Legacy request for shared set", 0),
+        )
+        db._exec(
+            "INSERT INTO teacher_requests(owner_id,kind,title,message,created) VALUES(?,?,?,?,?)",
+            (owner["id"], "subject_access", "nn", "Legacy subject request", 0),
+        )
+
+        rows = {r["title"]: r for r in self.client.get(path).json() if r["owner_id"] == owner["id"]}
+        self.assertEqual(rows["graphs"]["target_label"], "Graphs")
+        self.assertEqual(rows["nn"]["target_label"], "NN")
+        self.assertEqual(rows[set_ids["week"]]["target_label"], "OOP · Week 2")
+        self.assertEqual(rows[set_ids["legacy"]]["target_label"], "OOP · Week 2")
+        self.assertEqual(other_teacher.get(path).json(), [])
+
+        def approve(title, reply=""):
+            request_id = rows[title]["id"]
+            return self.client.post(
+                f"/api/workspace/admin/requests/{request_id}",
+                json={"status": "approved", "reply": reply},
+            )
+
+        approve("nn").raise_for_status()
+        self.assertIn("nn", accounts.user(owner["id"])["sections"])
+        week = set_ids["week"]
+        approve(week, "Approved").raise_for_status()
+        approve(week, "Approved").raise_for_status()
+        approve(week, "Updated reply").raise_for_status()
+        approve(set_ids["legacy"]).raise_for_status()
+        self.assertEqual(approve(set_ids["shared"]).status_code, 400)
+        db._exec("UPDATE teacher_sets SET owner_id=? WHERE id=?", (other["id"], set_ids["legacy"]))
+        self.assertEqual(approve(set_ids["legacy"], "After transfer").status_code, 400)
+        db._exec(
+            "UPDATE teacher_sets SET owner_id=? WHERE id=?", (other["id"], set_ids["transferred"])
+        )
+        self.assertEqual(approve(set_ids["transferred"]).status_code, 400)
+        transferred_request = rows[set_ids["transferred"]]["id"]
+        admin_row = next(r for r in self.client.get(path).json() if r["id"] == transferred_request)
+        teacher_row = next(r for r in teacher.get(path).json() if r["id"] == transferred_request)
+        self.assertEqual(admin_row["target_label"], "OOP · Week 2")
+        self.assertEqual(teacher_row["target_label"], set_ids["transferred"])
+        db._exec("UPDATE users SET sections='[]' WHERE id=?", (owner["id"],))
+        self.assertEqual(approve(set_ids["revoked"]).status_code, 400)
+        self.assertEqual(approve(week, "After revocation").status_code, 400)
+        self.assertEqual(teacher.get(path + "/options").json()["sets"], [])
+        requests = {r["title"]: r for r in teacher.get(path).json()}
+        self.assertEqual(requests[week]["reply"], "Updated reply")
+        self.assertEqual(requests[set_ids["legacy"]]["reply"], "")
+        for key, status, visibility in (
+            ("week", "approved", "shared"),
+            ("legacy", "approved", "shared"),
+            ("transferred", "pending", "personal"),
+            ("revoked", "pending", "personal"),
+            ("shared", "pending", "shared"),
+        ):
+            sid = set_ids[key]
+            self.assertEqual(requests[sid]["status"], status)
+            self.assertEqual(
+                db._all("SELECT visibility FROM teacher_sets WHERE id=?", (sid,))[0]["visibility"],
+                visibility,
+            )
 
     def test_read_only_report_grant_can_precede_invitation_activation(self):
         address = secrets.token_hex(8) + "@example.org"
