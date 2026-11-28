@@ -77,13 +77,15 @@ command reads environment variables; it does not automatically load `.env`.
 
 [Read the teacher walkthrough](docs/teacher-guide.md) for question selection, lobby, climb board, attendance and reports.
 
-1. Sign in at `/workspace` (or `/teacher` after owner setup).
-2. Browse a subject and select a question set, or upload a JSON bank. Choose **one session** or **permanent personal library**.
-3. Choose a session title, group and answer feedback policy: after the session (default), immediately, or teacher only.
+1. Sign in at `/workspace` (or `/teacher` after owner setup). The workspace defaults to English. Use **Русский** or **English** on the sign-in screen or in the sidebar. The browser remembers the language, and question content stays in its original language.
+2. In **Question library**, select questions or upload a JSON bank for **One session only** or **Save to my personal library**. Use **Advanced filters** for type, difficulty and source. **Preview random sample** draws 1–500 questions from the current subject, set, search and applied filters. **Add to selection** merges the sample and **Replace selection** keeps only the sample, up to 500 selected questions.
+3. Under **Configure session**, set a title, group and answer feedback policy. Optional timing overrides accept 5–3600 whole seconds per question type. Leave fields blank to keep the question or platform defaults. You can revisit **Configure session** while the lobby is open and save changes before starting.
 4. Optionally enable attendance by location. On HTTPS, the teacher supplies a center and radius; 200 m is a starting point to test on site.
 5. Open the lobby. Students scan that room's QR, enter their assigned nickname and select an avatar. Project only the student join screen, not your private controls.
 6. Start, pause, resume, extend or skip rounds. A valid submission consumes the attempt; an invalid format does not. Recently disconnected students have a short reconnect grace period.
 7. Open **My sessions → Report**. Inspect the leaderboard, individual answers and question statistics; export CSV for everyone or only confirmed/in-zone participants.
+
+Select **AlgoClimb** for **Overview** or use **← Back** to return within the workspace while the class continues.
 
 Room links and reconnect secrets are separate. A room QR admits a participant but does not prove identity or physical presence.
 
@@ -162,8 +164,11 @@ array. Optional per-session randomization generates new arrays and matching answ
 ## After the session
 
 See who answered, which questions were difficult, and how long each response took.
-Export the summary or inspect individual answers. Tab-switch and fast-answer flags
-are activity indicators for the teacher to interpret.
+The **Accuracy by question** chart labels each bar with the percentage correct among submitted answers. An em dash means zero submissions.
+
+Tab-leave counts appear live and in saved reports. A count records the page becoming hidden during a question while connected. Offline exits can be missed, and the count gives no duration or evidence of intent.
+
+**Export CSV** offers **All participants · CSV** and **Confirmed / in-zone only · CSV**. The filename includes the session title, group/stream when available, date, session ID and export scope (`all` or `attendance`).
 
 ![Workspace analytics with separate report tabs](docs/images/en/workspace-analytics.png)
 
@@ -340,10 +345,5 @@ Created by Kirill · [@21astroboy](https://github.com/21astroboy) · [AGPL-3.0](
 
 ## For contributors and coding agents
 
-Start with [AGENTS.md](AGENTS.md) and the [agent handbook](agents/README.md). The handbook documents architecture, persistence, permissions, classroom rules, frontend navigation/accessibility, test setup, deployment and incident recovery. See the [teacher guide](docs/teacher-guide.md) for the grouped session setup, back/logo navigation and tab-leave counters in live classes and reports.
-
-The session overview chart labels every question with its correct/submitted percentage; unanswered questions show an em dash.
-
-[Detailed engineering backlog and annotated context screenshots](docs/backlog/README.md).
-
-The library supports collapsible type/difficulty/source filters and a previewed random sample from the current filtered area. Individual selection counts update immediately. CSV filenames retain the session title and group/stream. See the [teacher guide](docs/teacher-guide.md) and [repository layout audit](docs/repository-layout.md).
+Start with [AGENTS.md](AGENTS.md) and the [agent handbook](agents/README.md). The handbook documents architecture, persistence, permissions, classroom rules, frontend navigation/accessibility, test setup, deployment and incident recovery.
+[Proposed improvements with annotated screenshots](docs/backlog/README.md) · [Repository layout audit](docs/repository-layout.md).

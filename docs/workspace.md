@@ -4,6 +4,10 @@
 
 For everyday teaching, start with the [step-by-step teacher guide](teacher-guide.md). This page covers permissions, API access and operations.
 
+## Interface language
+
+The workspace and sign-in screen default to English and offer an EN/RU switch. The browser stores the preference in `ac.language`; a failed language-pack request falls back to English. Switching retains the current selection and form values. Localization applies to interface strings. Question text, answers, names, set titles and session titles keep their original language.
+
 ## Accounts without SMTP
 
 1. The owner creates an invitation under **Administration → Invite teacher**, assigns subjects and sends the link privately through an existing communication channel.
@@ -22,6 +26,10 @@ Permanent JSON imports are personal to their owner and placed in an allowed sect
 
 A one-session import creates a separate bank for that room, with a one-hour start window. It does not change the shared library. Session snapshots preserve question conditions and correct answers for later reporting. Repeating a session currently requires its question IDs to remain in the permitted library; reupload temporary banks to repeat those workshops.
 
+Library selection accumulates across subjects and sets. Individual checkboxes update the selected count immediately while keeping focus and filters. Random sampling uses the same pool as the visible question table, including the current subject, set, title/prompt search, type, difficulty and source. Source distinguishes the built-in bank from saved JSON sets, including authorized shared imports. Preview draws distinct questions, accepts a whole number from 1 to 500 and rejects requests larger than the filtered pool.
+
+Preview leaves the selection intact. Add or Replace checks each sampled ID against the current client catalog and checks that the resulting selection has at most 500 questions before applying it. The server separately validates selected IDs against the permitted catalog when saving lobby settings. Start resolves library IDs against the room owner's current catalog and checks subject access for the resulting questions, including one-session imports. With no explicit selection or one-session bank configured, the server chooses from the available bank independently of the library filters.
+
 ![Workspace analytics](images/en/workspace-analytics.png)
 
 ## Live rooms and analytics
@@ -30,9 +38,19 @@ Finished live rooms expire after 24 hours to release memory; saved reports and a
 
 Each room has an unguessable join URL and isolated roster, timers, imports and reconnect storage. Up to five unfinished rooms per teacher are permitted; close unused rooms in My sessions. One Uvicorn worker is required. SQLite and per-room snapshots live under the persistent runtime volume. Snapshots are written approximately every two seconds and on graceful shutdown; a crash can lose the most recent unsaved progress.
 
-The teacher workspace has Overview, Question library, My sessions, Analytics, API keys and Feedback & requests. Owner-only Administration contains users, invitations, recovery, keys, publication requests and an audit log.
+The teacher workspace has Overview, Question library, My sessions, Analytics, API keys and Feedback & requests. Current session appears when a room is open. Owner-only Administration contains users, invitations, recovery, keys, publication requests and an audit log.
+
+Preparation saves the title, group, answer-reveal policy, optional per-type timing and optional attendance settings. Existing lobby settings can be revisited. Open lobby lets students join through the room link or QR code, which can also be projected. Start begins the quiz and ends fresh admissions. Students who have already joined can reconnect with their browser's resume secret.
+
+During the quiz the teacher can pause and resume, add 15 seconds, skip a question or finish early. Skip and early finish require confirmation. Reopening a room reconnects the teacher to its existing state. Closing a lobby or finished room removes its live state, sockets and snapshot while preserving saved reports. The server rejects attempts to close a running room until it is finished.
+
+Room management and teacher WebSocket access require the room owner or an administrator. The WebSocket rechecks the account login on each teacher message. Catalog access is limited by current subject grants and set visibility. Report detail endpoints check ownership or an explicit read grant and current subject access for teachers. A report share grants reading only.
 
 Reports have real navigation: Overview, Leaderboard, Students, Questions and Connections. A student's page compares their answer with the correct answer for every recorded question. A question page lists all participants' answers. Connection events identify reconnects/disconnects, not their root cause. New sessions save detailed text, timing and points; old sessions cannot reconstruct answers or question versions that were never saved. Legacy sessions remain visible to the owner.
+
+The student browser sends `tableave` when a joined student hides the page while the question screen is visible, the session is unfinished and the socket is open. Live counts appear on participant cards. Saved counts and Connections entries come from timestamped events in ordinary sessions. Practice sessions do not create ordinary saved history, and legacy reports may lack these records. Offline exits and pages killed by the OS can go unrecorded. The events give neither absence duration nor proof of misconduct.
+
+Saved report CSV names include the session title, group/stream when present, date, session ID and scope (`all` or `attendance`). The filename normalizes the title and replaces unsafe characters such as path separators and control characters while retaining Cyrillic. Example filename `algoclimb_Графы поток 2_group-2_2026-11-28_44_all.csv`.
 
 ### Classroom climb display
 
@@ -63,6 +81,6 @@ Other subresources: `answers`, `attendance`, `events`. Pagination uses `limit` a
 
 Back up SQLite with its backup API and copy runtime snapshots before migration; do not simply copy a live WAL database file. Build and test a candidate image using a separate runtime volume before replacing production. Use HTTPS reverse proxying with WebSocket support. Set PUBLIC_URL to the public HTTPS host. Keep a rollback image and backup: the schema additions are additive, but a rollback will not expose new account features.
 
-Validation includes backend authorization tests, real-browser invitation/session/report flows and an isolated synthetic-client reconnect benchmark. These checks do not guarantee classroom Wi-Fi, mobile OS background behavior or location accuracy; test the attendance radius on site before using it for grading.
+Validation includes backend authorization tests, real-browser invitation/session/report flows and an isolated synthetic-client reconnect benchmark. See [development checks](development.md#checks) and the [testing guide](../agents/testing.md). These checks do not guarantee classroom Wi-Fi, mobile OS background behavior or location accuracy; test the attendance radius on site before using it for grading.
 
 When using Docker behind a host-side proxy, set `BIND_IP=127.0.0.1` and set `FORWARDED_ALLOW_IPS` to the actual local proxy/Docker gateway IP plus `127.0.0.1`. This lets Uvicorn recognize the original HTTPS scheme and issue Secure cookies. Do not trust arbitrary forwarded headers on a publicly exposed application port.

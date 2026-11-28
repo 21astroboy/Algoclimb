@@ -16,7 +16,7 @@ flowchart LR
 - `backend/validation.py`: answer shapes checked before grading or spending an attempt.
 - `backend/bank.py`: bank loading, public projections and grading.
 - `backend/db.py`: SQLite persistence; `RUNTIME_DIR` selects the runtime directory.
-- `frontend/`: English UI; bank content is rendered in its original language.
+- `frontend/` defaults to English. The teacher workspace supports EN/RU and displays bank content in its original language.
 - `secrets/`: private bank, explanations and optional service-account key.
 
 Questions are timed on the server. At or after `round_deadline`, answers are rejected,
@@ -40,20 +40,30 @@ Use Python 3.11+ (CI uses 3.12) and Node 22+:
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt ruff==0.16.8 mypy==1.18.2
+pip install -r requirements.txt ruff==0.16.8 mypy==1.18.2 httpx==0.28.1
 npm ci
 ruff check .
 ruff format --check .
 mypy
 npm run lint
-(cd backend && python -m smoke_test)
-(cd backend && python -m unittest test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank)
+(
+  export RUNTIME_DIR="$(mktemp -d)"
+  trap 'rm -rf "$RUNTIME_DIR"' EXIT
+  export TASK_BANK_PATH="$PWD/backend/data/task-bank.example.json"
+  printf '{}\n' > "$RUNTIME_DIR/explanations.json"
+  export EXPLANATIONS_PATH="$RUNTIME_DIR/explanations.json"
+  export CONFIG_PATH="$PWD/backend/config/config.example.json" GSHEETS=0
+  cd backend
+  python -m smoke_test && python -m unittest test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank test_workspace
+)
 (cd backend && python -m e2e_test)
 python -m unittest tools.test_reliability
 python tools/reliability_test.py --students 12 --rounds 10 --disconnects --qr --idle 1
+node --test tools/test_connection.cjs
 ```
 
-CI runs these checks and builds the Docker image. E2E starts its own server on an available
+[CI](../.github/workflows/ci.yml) runs these checks, additional browser scenarios listed in the
+[testing guide](../agents/testing.md), and a Docker image build. E2E starts its own server on an available
 loopback port with a temporary runtime directory, a public demo bank and a test blank task.
 It does not connect to the VPS or modify your application database.
 
@@ -132,4 +142,4 @@ described in the API introduction. Never share the teacher key or its authentica
 
 ## Coding agent handoff
 
-Read [AGENTS.md](../AGENTS.md) and the [agent handbook](../agents/README.md) before changing classroom behavior or deploying. UI regression fixtures include `tools/check_workspace_ux.cjs`, `tools/check_session_timing.cjs` and `tools/check_climb_board.cjs`. All use synthetic data.
+Read [AGENTS.md](../AGENTS.md) and the [agent handbook](../agents/README.md) before changing classroom behavior or deploying. The [testing guide](../agents/testing.md#main-commands) lists the synthetic workspace checks, including interface localization, library selection and analytics.

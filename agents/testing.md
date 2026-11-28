@@ -3,7 +3,7 @@
 ## Safe setup
 
 Use Python 3.11+ (CI uses 3.12) and Node 22+. Install Python dependencies from `requirements.txt`,
-plus the versions of Ruff/mypy/httpx specified in `.github/workflows/ci.yml`. Run `npm ci` for JS tooling.
+plus the versions of Ruff/mypy/httpx specified in [CI](../.github/workflows/ci.yml). Run `npm ci` for JS tooling.
 All application tests must use a temporary `RUNTIME_DIR`. Some modules initialize SQLite on import.
 Set the environment before importing `main`, `db` or `accounts`; changing it later is too late.
 
@@ -18,17 +18,25 @@ From the repository root, with the environment activated:
 
 ```bash
 npm run lint
-ruff check backend
-ruff format --check backend
+ruff check .
+ruff format --check .
 mypy
 ```
 
 Run backend tests with an absolute temporary runtime path:
 
 ```bash
-runtime=$(mktemp -d)
-(cd backend && RUNTIME_DIR="$runtime" python -m unittest \
-  test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank test_workspace)
+(
+  export RUNTIME_DIR="$(mktemp -d)"
+  trap 'rm -rf "$RUNTIME_DIR"' EXIT
+  export TASK_BANK_PATH="$PWD/backend/data/task-bank.example.json"
+  printf '{}\n' > "$RUNTIME_DIR/explanations.json"
+  export EXPLANATIONS_PATH="$RUNTIME_DIR/explanations.json"
+  export CONFIG_PATH="$PWD/backend/config/config.example.json" GSHEETS=0
+  cd backend
+  python -m smoke_test && python -m unittest \
+    test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank test_workspace
+)
 (cd backend && python -m e2e_test)
 python -m unittest tools.test_reliability
 node --test tools/test_connection.cjs
@@ -46,6 +54,7 @@ node tools/check_library_workflow.cjs
 node --test tools/test_i18n.cjs
 node tools/check_session_timing.cjs
 node tools/check_workspace_ux.cjs
+node tools/check_analytics_chart.cjs
 node tools/check_climb_board.cjs
 ```
 
@@ -55,8 +64,9 @@ On macOS, a local browser can be selected without downloading another one:
 CHROME_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' node tools/check_workspace_ux.cjs
 ```
 
-Some tests need a local demo server; follow the relevant workflow step or `docs/development.md`.
-`tools/check_accounts.cjs` expects an isolated account server, not the public production site.
+Run `npm run test:layout` and `node tools/check_workspace.cjs` against the local
+[demo server](../docs/development.md#screenshots). For `node tools/check_accounts.cjs`, follow the
+[CI account server setup](../.github/workflows/ci.yml) with a temporary runtime and a public fixture bank.
 
 ## Test responsibilities
 
@@ -67,6 +77,9 @@ Some tests need a local demo server; follow the relevant workflow step or `docs/
 - `test_import_bank`: uploaded bank validity and supported task formats.
 - `test_workspace`: account/room/report isolation, invitations/recovery, attendance, settings and sharing.
 - `test_connection.cjs`: student connection code under deterministic silent/open/closed socket failures.
+- `test_i18n.cjs`: interface translation boundaries and preservation of interpolated values.
+- `check_library_workflow.cjs`: selection and random sampling with filters, EN/RU and CSV filenames.
+- `check_analytics_chart.cjs`: question labels and values in the accuracy chart.
 - `check_session_timing.cjs`: optional fields, validation, persisted settings payload and mobile layout.
 - `check_workspace_ux.cjs`: button states, logo/back, nested report navigation, tab counters and session dialog.
 - `check_climb_board.cjs`: realistic large rosters, checkpoint distribution, long names, filtering and scrolling.
