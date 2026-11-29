@@ -57,7 +57,11 @@ The form is grouped into:
 2. Collapsible optional timing by question type. Empty inputs retain defaults; set bounds 5–3600 seconds.
 3. Optional location attendance. Radius/options appear only when enabled.
 
-The selected-bank summary explains what will run. Opening a lobby does not immediately start the quiz.
+The summary is built by `composition()` from the exact `taskIds` that are sent: question count, subjects and set
+names. An empty selection is never treated as the whole bank: the teacher returns to the library or ticks the
+explicit `useAllBank` confirmation (sent as `allBank: true`). `Open lobby` refreshes the catalog first; if the
+composition changed, nothing is sent and the dialog reopens with the unavailable count. The library's
+`selectionSummary` panel and the lobby card reuse the same helper. Opening a lobby does not immediately start the quiz.
 The primary action stays visually distinct. Keep the dialog responsive with one-column fields on phones
 and two columns when space allows. Invalid input should leave the form open with a readable error.
 Restore existing lobby settings when revisiting preparation, without exposing teacher raw coordinates.

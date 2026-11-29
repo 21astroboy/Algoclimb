@@ -397,7 +397,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotIn(rid, [r["id"] for r in c.get("/api/workspace/rooms").json()])
 
     def test_session_time_limits_are_validated_and_isolated(self):
-        c, _u, _ = self.teacher()
+        c, _u, _ = self.teacher(["algorithms"])
         rid = c.post("/api/workspace/rooms", json={}).json()["id"]
         url = f"/api/workspace/rooms/{rid}/settings"
         g = main.rooms[rid]
@@ -411,11 +411,15 @@ class WorkspaceTests(unittest.TestCase):
             {"unknown": 30},
             {"graph": "30"},
         ):
-            response = c.post(url, json={"title": "Timing", "timeLimits": invalid})
+            response = c.post(
+                url, json={"title": "Timing", "taskIds": ["demo_stack"], "timeLimits": invalid}
+            )
             self.assertEqual(response.status_code, 400, response.text)
             self.assertNotIn("timeLimits", g.session)
         limits = {"choice": 60, "graph": 120, "order": 90, "sort": 5, "blank": 3600}
-        response = c.post(url, json={"title": "Timing", "timeLimits": limits})
+        response = c.post(
+            url, json={"title": "Timing", "taskIds": ["demo_stack"], "timeLimits": limits}
+        )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(g.session["preparation"]["timeLimits"], limits)
         for kind, seconds in limits.items():
@@ -430,11 +434,13 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(c.post(url, json={"title": "Timing", "timeLimits": {}}).status_code, 409)
         self.assertEqual(g.session["timeLimits"], limits)
         g.session["status"] = "lobby"
-        self.assertEqual(c.post(url, json={"title": "Defaults"}).status_code, 200)
+        self.assertEqual(
+            c.post(url, json={"title": "Defaults", "taskIds": ["demo_stack"]}).status_code, 200
+        )
         self.assertEqual(g.time_limit_for(task), 17000)
 
     def test_room_isolation_geo_accuracy_and_manual_override(self):
-        c, _u, _ = self.teacher()
+        c, _u, _ = self.teacher(["algorithms"])
         other, _, _ = self.teacher()
         rid = c.post("/api/workspace/rooms", json={}).json()["id"]
         rid2 = other.post("/api/workspace/rooms", json={}).json()["id"]
@@ -451,6 +457,7 @@ class WorkspaceTests(unittest.TestCase):
             f"/api/workspace/rooms/{rid}/settings",
             json={
                 "title": "Class",
+                "taskIds": ["demo_stack"],
                 "geo": {"latitude": 55, "longitude": 37, "accuracy": 10, "radius": 200},
             },
         )
@@ -480,6 +487,150 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(workspace.geo_status(300, 200, 10), "outside")
         self.assertEqual(workspace.geo_status(190, 200, 20), "needs_review")
         self.assertLess(workspace.distance((55, 37), (55, 37)), 0.01)
+
+    def start_rejection(self, client, rid, **message):
+        """Send `start` straight over the teacher socket, bypassing the workspace form."""
+        with client.websocket_connect(f"/teacher?room={rid}") as ws:
+            ws.send_json({"type": "start", "test": True, **message})
+            while True:
+                reply = ws.receive_json()
+                if reply["type"] == "startRejected":
+                    return reply
+
+    def run_and_finish(self, client, rid, **message):
+        g = main.rooms[rid]
+        with client.websocket_connect(f"/teacher?room={rid}") as ws:
+            ws.send_json({"type": "start", "test": True, **message})
+            deadline = time.time() + 5
+            while g.session["status"] != "running" and time.time() < deadline:
+                time.sleep(0.01)
+            status = g.session["status"]
+            order = [t["id"] for t in g.order]
+            sections = (g.session.get("metadata") or {}).get("sections")
+            ws.send_json({"type": "finish"})
+            while g.session["status"] == "running" and time.time() < deadline:
+                time.sleep(0.01)
+        self.assertEqual(status, "running")
+        return order, sections
+
+    def private_graph_set(self, client):
+        task = {
+            "id": "one",
+            "title": "Private graph task",
+            "prompt": "Pick",
+            "type": "choice",
+            "options": ["A", "B"],
+            "answer": 0,
+        }
+        r = client.post(
+            "/api/workspace/import",
+            json={"title": "Graph set", "section": "graphs", "mode": "permanent", "tasks": [task]},
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["set_id"] + "-0"
+
+    def test_empty_selection_never_starts_the_whole_bank_silently(self):
+        c, _u, _ = self.teacher(["algorithms"])
+        rid = c.post("/api/workspace/rooms", json={}).json()["id"]
+        url = f"/api/workspace/rooms/{rid}/settings"
+        g = main.rooms[rid]
+        message = "Choose a question set or explicitly confirm using the whole permitted bank."
+        for body in ({"title": "Empty"}, {"title": "Empty", "taskIds": []}):
+            r = c.post(url, json=body)
+            self.assertEqual(r.status_code, 400, r.text)
+            self.assertEqual(r.json()["detail"], message)
+        for invalid in ("yes", 1, None):
+            self.assertEqual(
+                c.post(url, json={"title": "Empty", "allBank": invalid}).status_code, 400
+            )
+        # A rejected request leaves the room untouched.
+        self.assertNotIn("preparation", g.session)
+        self.assertNotEqual(g.session.get("title"), "Empty")
+        # Direct WebSocket start without the form is refused as well.
+        for extra in ({}, {"taskIds": []}, {"allBank": "true"}):
+            reply = self.start_rejection(c, rid, **extra)
+            self.assertEqual(reply["reason"], "empty")
+            self.assertEqual(reply["error"], message)
+            self.assertEqual(g.session["status"], "lobby")
+            self.assertEqual(g.order, [])
+        # A teacher whose permitted bank is empty cannot confirm "everything".
+        nothing, _, _ = self.teacher(["db"])
+        empty_room = nothing.post("/api/workspace/rooms", json={}).json()["id"]
+        r = nothing.post(
+            f"/api/workspace/rooms/{empty_room}/settings", json={"title": "DB", "allBank": True}
+        )
+        self.assertEqual(r.status_code, 400, r.text)
+        # The explicit confirmation is stored and starts exactly the permitted bank.
+        r = c.post(url, json={"title": "Everything", "allBank": True})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(g.session["preparation"]["allBank"])
+        self.assertTrue(g.session["preparation"]["bankSignature"])
+        permitted = {t["id"] for t in c.get("/api/workspace/catalog").json()["tasks"]}
+        order, _sections = self.run_and_finish(c, rid)
+        self.assertEqual(set(order), permitted)
+        # A selection wins over a stray whole-bank flag.
+        rid2 = c.post("/api/workspace/rooms", json={}).json()["id"]
+        r = c.post(
+            f"/api/workspace/rooms/{rid2}/settings",
+            json={"title": "One", "taskIds": ["demo_stack", "demo_stack"], "allBank": True},
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(main.rooms[rid2].session["preparation"]["allBank"])
+        self.assertEqual(self.run_and_finish(c, rid2)[0], ["demo_stack"])
+
+    def test_mixed_subject_selection_and_access_lost_before_start(self):
+        c, u, _ = self.teacher(["algorithms", "graphs"])
+        other, _, _ = self.teacher(["algorithms"])
+        private = self.private_graph_set(c)
+        chosen = ["demo_stack", private]
+        # Another teacher cannot prepare a room with this teacher's private question.
+        foreign = other.post("/api/workspace/rooms", json={}).json()["id"]
+        r = other.post(
+            f"/api/workspace/rooms/{foreign}/settings", json={"title": "X", "taskIds": chosen}
+        )
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertNotIn("preparation", main.rooms[foreign].session)
+        self.assertEqual(self.start_rejection(other, foreign, taskIds=chosen)["unavailable"], 1)
+
+        mixed = c.post("/api/workspace/rooms", json={}).json()["id"]
+        r = c.post(
+            f"/api/workspace/rooms/{mixed}/settings", json={"title": "Mixed", "taskIds": chosen}
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        order, sections = self.run_and_finish(c, mixed)
+        self.assertEqual(order, chosen)
+        self.assertEqual(sections, ["algorithms", "graphs"])
+
+        # Access is revoked between preparation and Start.
+        explicit = c.post("/api/workspace/rooms", json={}).json()["id"]
+        whole = c.post("/api/workspace/rooms", json={}).json()["id"]
+        for rid, body in ((explicit, {"taskIds": chosen}), (whole, {"allBank": True})):
+            r = c.post(f"/api/workspace/rooms/{rid}/settings", json={"title": "Later", **body})
+            self.assertEqual(r.status_code, 200, r.text)
+        self.client.post(
+            "/api/workspace/admin/users/" + u["id"], json={"sections": ["algorithms"]}
+        ).raise_for_status()
+        reply = self.start_rejection(c, explicit)
+        self.assertEqual((reply["reason"], reply["unavailable"]), ("unavailable", 1))
+        g = main.rooms[explicit]
+        self.assertEqual(g.session["status"], "lobby")
+        self.assertEqual(g.order, [])
+        # The forbidden question is neither started nor silently dropped from the selection.
+        self.assertEqual(g.session["preparation"]["taskIds"], chosen)
+        self.assertEqual(self.start_rejection(c, whole)["reason"], "changed")
+        self.assertEqual(main.rooms[whole].session["status"], "lobby")
+        # After reviewing, the teacher prepares again with what is still permitted.
+        r = c.post(
+            f"/api/workspace/rooms/{explicit}/settings",
+            json={"title": "Later", "taskIds": chosen},
+        )
+        self.assertEqual(r.status_code, 400, r.text)
+        r = c.post(
+            f"/api/workspace/rooms/{explicit}/settings",
+            json={"title": "Later", "taskIds": ["demo_stack"]},
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.run_and_finish(c, explicit)[0], ["demo_stack"])
 
     def test_csrf_and_legacy_master_key_blocked(self):
         self.assertEqual(

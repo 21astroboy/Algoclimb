@@ -75,12 +75,14 @@ Run `npm run test:layout` and `node tools/check_workspace.cjs` against the local
 - `test_connection_recovery`: recovery secrets, disconnect grace, dead socket handling and tab-leave batching.
 - `test_teacher_updates`: reconnect/answer bursts remain cheap; detailed history is sent at finish.
 - `test_import_bank`: uploaded bank validity and supported task formats.
-- `test_workspace`: account/room/report isolation, invitations/recovery, attendance, settings and sharing.
+- `test_workspace`: account/room/report isolation, invitations/recovery, attendance, settings and sharing;
+  empty selection over HTTP and the teacher socket, mixed subjects and access revoked before Start.
 - `test_connection.cjs`: student connection code under deterministic silent/open/closed socket failures.
 - `test_i18n.cjs`: interface translation boundaries and preservation of interpolated values.
 - `check_library_workflow.cjs`: selection and random sampling with filters, EN/RU and CSV filenames.
 - `check_analytics_chart.cjs`: question labels and values in the accuracy chart.
-- `check_session_timing.cjs`: optional fields, validation, persisted settings payload and mobile layout.
+- `check_session_timing.cjs`: optional fields, validation, persisted settings payload, mobile layout, exact
+  composition, the empty-selection guard, explicit whole bank, mixed subjects and access lost before opening.
 - `check_workspace_ux.cjs`: button states, logo/back, nested report navigation, tab counters and session dialog.
 - `check_climb_board.cjs`: realistic large rosters, checkpoint distribution, long names, filtering and scrolling.
 

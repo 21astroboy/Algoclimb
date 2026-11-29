@@ -56,6 +56,12 @@ Closing a non-running room removes the live room, sockets and snapshot but does 
 A running room must be finished before closing. Never add a silent force-delete of an active class.
 The current implementation limits unfinished rooms per teacher; inspect `new_room` for the current bound.
 
+A workspace room starts only an explicit selection: non-empty permitted `taskIds`, a one-session import, or
+`allBank: true` confirmed by the teacher. `/settings` and the teacher socket `start` both reject an empty
+selection, including direct requests. Permissions are rechecked at Start: unavailable prepared questions or a
+whole bank whose `bankSignature` changed produce `startRejected` (`reason`: `empty`, `unavailable`, `changed`)
+and leave the stored preparation untouched. The legacy service room keeps its old empty-means-active-bank start.
+
 The session preparation form contains title/group, answer feedback policy, optional timing and attendance.
 `after`, `immediate`, `teacher` control when correctness is revealed. Do not leak answers before the
 selected policy allows them. Correct answers can be shown to teachers, never in public student payloads.

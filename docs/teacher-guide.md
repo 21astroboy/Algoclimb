@@ -56,7 +56,11 @@ In **Question library**, choose Algorithms, OOP, Graphs, DB or NN. Only permitte
 | **Search / Clear search** | Search question titles/text or reset the search. |
 | **Configure session** | Prepare the classroom using your selection. |
 
-**Selection is cumulative.** Changing subjects or previewing a different set does not clear it. Before a new class, use **Clear selection** and verify the selected count. If you select nothing, the server uses the teacher's available bank, not just the subject currently displayed.
+**Selection is cumulative.** Changing subjects or previewing a different set does not clear it. The **Session selection** panel at the top of the library always shows the accumulated total with its subjects and sets, whichever subject you are browsing. Before a new class, use **Clear selection** and verify that panel.
+
+**An empty selection never starts the whole bank by itself.** **Prepare session** shows exactly what will be sent: the number of questions, their subjects and set names. With nothing selected, choose **Back to library**, or tick **Use all N permitted questions** to confirm the whole permitted bank explicitly; otherwise **Open lobby** is refused. The server applies the same rule to direct requests.
+
+Permissions are rechecked when you open the lobby and again on **Start session**. If subject access or a set was withdrawn in between, the forbidden questions are not started and are not dropped silently: the selection is kept, the unavailable count is explained, and you choose **Remove unavailable questions** (or pick another set) before continuing. A confirmed whole bank that changed afterwards must be reviewed and confirmed again.
 
 The selected count updates immediately when you check or uncheck a question. Open **Advanced filters** to narrow the table by **Question type**, **Difficulty** (levels 1–3) or **Source** (**Built-in bank** or **Saved JSON sets**). Use **Apply filters** to apply your choices or **Reset filters** to clear these three filters.
 
