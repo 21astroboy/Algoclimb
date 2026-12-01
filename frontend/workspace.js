@@ -789,7 +789,7 @@ async function upload() {
         ['permanent', tx('Save to my personal library')],
       ],
       'once'
-    )}<label for="bankFile">JSON file · maximum 2 MiB</label><input id="bankFile" type="file" accept=".json">${formError()}<p>Questions are validated before import. Permanent sets are personal; sharing requires administrator approval.</p>${button(
+    )}<section class="setup-section"><h3>JSON examples</h3><p>Download a ready-to-import Russian DB bank with 20 questions. This public sample includes correct answers. Select DB when importing it; downloading does not change your library.</p><p><a id="bankExampleDownload" href="/examples/db-basics.ru.json" download="algoclimb-db-example.ru.json">Download DB example · 20 questions</a></p><details><summary>Show JSON structure</summary><p>A bank is an array of question objects. For multiple choice, answer is the correct option index starting at 0. This preview shows the first question; the downloadable file contains all 20.</p><pre id="bankExamplePreview" aria-live="polite">Loading example…</pre></details></section><label for="bankFile">JSON file · maximum 2 MiB</label><input id="bankFile" type="file" accept=".json">${formError()}<p>Questions are validated before import. Permanent sets are personal; sharing requires administrator approval.</p>${button(
       tx('Validate & import'),
       () =>
         formTask(async () => {
@@ -818,6 +818,22 @@ async function upload() {
       true
     )}`
   );
+  const preview = $('bankExamplePreview');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch('/examples/db-basics.ru.json', { signal: controller.signal });
+    if (!response.ok) throw new Error('Example unavailable');
+    const tasks = await response.json();
+    if (preview.isConnected) preview.textContent = JSON.stringify(tasks.slice(0, 1), null, 2);
+  } catch {
+    if (preview.isConnected)
+      preview.textContent = tx(
+        'Could not load the preview. Use the download link or reopen this dialog.'
+      );
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 async function openRoom(id, remember = true) {
   if (remember && (page !== 'lobby' || room !== id)) rememberPage();

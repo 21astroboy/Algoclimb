@@ -249,3 +249,10 @@ The same section shows status and the owner's reply. Approving existing-subject 
 Under **Administration → Invite teacher**, the owner enters an email and subjects, creates a link and privately sends it to the colleague. No email is automatically sent. **Teachers → Manage** changes permissions, issues recovery, revokes credentials, suspends now/after class, or removes access and transfers personal sets to the owner.
 
 For a particular report, choose **Report → Share report**, enter the teacher email and report subjects, then **Grant view access**. This also works with an invitation awaiting activation. **Revoke view access** removes the grant. Room control stays with the owner. Administration is hidden from teachers and protected by server-side role checks.
+
+### Import format and a ready DB example
+
+**Upload JSON** now includes **Show JSON structure** and a downloadable public Russian bank of **20 DB questions**
+(16 multiple choice, 4 fill blanks). The preview is a valid one-question array from that same file; the download contains all 20.
+For `choice`, `answer` is a zero-based index. Choose DB, a title and one-session/permanent mode before importing the downloaded file.
+Previewing or downloading never imports automatically. See the [JSON](../frontend/examples/db-basics.ru.json) and [teacher answer notes](examples/db-basics.ru.md).

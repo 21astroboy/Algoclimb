@@ -347,3 +347,5 @@ Created by Kirill · [@21astroboy](https://github.com/21astroboy) · [AGPL-3.0](
 
 Start with [AGENTS.md](AGENTS.md) and the [agent handbook](agents/README.md). The handbook documents architecture, persistence, permissions, classroom rules, frontend navigation/accessibility, test setup, deployment and incident recovery.
 [Proposed improvements with annotated screenshots](docs/backlog/README.md) · [Repository layout audit](docs/repository-layout.md).
+
+A [ready-to-import 20-question Russian DB example](frontend/examples/db-basics.ru.json) is available directly in **Upload JSON**, with an expandable format preview. [Teacher answer notes](docs/examples/db-basics.ru.md).

@@ -437,5 +437,12 @@
   "Your permitted bank changed after you confirmed it. Review the composition and confirm again.": "Разрешённый банк изменился после подтверждения. Проверьте состав и подтвердите снова.",
   "No questions are available to start this session.": "Нет доступных вопросов для запуска занятия.",
   "Your permitted bank has no questions yet.": "В разрешённом вам банке пока нет вопросов.",
-  "Invalid whole-bank confirmation.": "Некорректное подтверждение использования всего банка."
+  "Invalid whole-bank confirmation.": "Некорректное подтверждение использования всего банка.",
+  "JSON examples": "Примеры JSON",
+  "Download a ready-to-import Russian DB bank with 20 questions. This public sample includes correct answers. Select DB when importing it; downloading does not change your library.": "Скачайте готовый банк из 20 вопросов по БД на русском. Этот открытый пример содержит правильные ответы. При импорте выберите БД; скачивание не меняет библиотеку.",
+  "Download DB example · 20 questions": "Скачать пример по БД · 20 вопросов",
+  "Show JSON structure": "Показать структуру JSON",
+  "A bank is an array of question objects. For multiple choice, answer is the correct option index starting at 0. This preview shows the first question; the downloadable file contains all 20.": "Банк — это массив объектов вопросов. Для выбора ответа answer — индекс верного варианта с нуля. Здесь показан первый вопрос, а в файле — все 20.",
+  "Loading example…": "Загрузка примера…",
+  "Could not load the preview. Use the download link or reopen this dialog.": "Не удалось загрузить образец. Воспользуйтесь ссылкой скачивания или откройте окно заново."
 }

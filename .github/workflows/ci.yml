@@ -123,6 +123,9 @@ jobs:
       - name: Library selection, filters, export filenames and languages
         run: node tools/check_library_workflow.cjs
 
+      - name: Downloadable question bank and import example
+        run: node tools/check_import_examples.cjs
+
       - name: Optional session timing form
         run: node tools/check_session_timing.cjs
 
