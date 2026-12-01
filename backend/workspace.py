@@ -397,27 +397,45 @@ def register(app, rooms, new_room, teacher_key):
                     400,
                     "Time limits must be whole seconds from 5 to 3600 for known question types.",
                 )
-            g.session["title"] = text(body, "title")
+            title = text(body, "title")
             ids = body.get("taskIds", [])
-            permitted = {t["id"] for t in ac.catalog_tasks(u)}
+            permitted_tasks = ac.catalog_tasks(u)
+            permitted = {t["id"] for t in permitted_tasks}
             if (
                 not isinstance(ids, list)
                 or len(ids) > 500
                 or not all(isinstance(i, str) and i in permitted for i in ids)
             ):
                 raise HTTPException(400, "Choose questions from your permitted library.")
+            ids = list(dict.fromkeys(ids))
             import_id = body.get("importId")
             if import_id and import_id not in g.pending_imports:
                 raise HTTPException(400, "One-session bank is unavailable.")
+            # Пустой выбор — не «весь банк»: его нужно подтвердить отдельным явным флагом.
+            all_bank = body.get("allBank", False)
+            if type(all_bank) is not bool:
+                raise HTTPException(400, "Invalid whole-bank confirmation.")
+            all_bank = all_bank and not ids and not import_id
+            if not ids and not import_id:
+                if not all_bank:
+                    raise HTTPException(
+                        400,
+                        "Choose a question set or explicitly confirm using the whole permitted bank.",
+                    )
+                if not permitted:
+                    raise HTTPException(400, "Your permitted bank has no questions yet.")
             stream = body.get("stream", 1)
             if type(stream) is not int or not 1 <= stream < 100000:
                 raise HTTPException(400, "Group must be a number from 1 to 99999.")
+            g.session["title"] = title
             g.current_stream = stream
             g.session["preparation"] = {
-                "title": g.session["title"],
+                "title": title,
                 "taskIds": ids,
                 "importId": import_id,
                 "stream": stream,
+                "allBank": all_bank,
+                "bankSignature": ac.bank_signature(u, permitted_tasks) if all_bank else None,
             }
             g.session["reveal"] = body.get("reveal", "after")
             if g.session["reveal"] not in ("after", "immediate", "teacher"):

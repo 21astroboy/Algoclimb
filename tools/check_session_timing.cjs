@@ -56,7 +56,26 @@ const root = path.resolve(__dirname, '..');
     await p.goto('https://climb.test/workspace');
     await p.getByRole('heading', { name: 'Welcome, Demo Teacher' }).waitFor();
 
-    await p.evaluate(() => {
+    const fixtureCatalog = {
+      sections: { graphs: 'Graphs', oop: 'OOP' },
+      tasks: [
+        ['fixture-question', 'graphs', 'graphs1', 'Graph basics'],
+        ['fixture-second', 'graphs', 'graphs1', 'Graph basics'],
+        ['fixture-oop', 'oop', 'oop1', 'Classes'],
+      ].map(([id, section, set, setName]) => ({
+        id,
+        title: id,
+        prompt: 'Fixture',
+        type: 'choice',
+        level: 1,
+        section,
+        set,
+        setName,
+      })),
+    };
+    await p.evaluate((fixtureCatalog) => {
+      catalog = fixtureCatalog;
+      window.serverCatalog = fixtureCatalog;
       room = 'fixture';
       state = {
         session: {
@@ -70,13 +89,18 @@ const root = path.resolve(__dirname, '..');
           },
         },
       };
-      api = async (_url, data) => {
+      api = async (url, data) => {
+        if (url === '/catalog') return window.serverCatalog;
+        if (url === '/rooms') return { id: 'fixture' };
         window.savedTiming = data;
         return {};
       };
       openRoom = async () => {};
       configure();
-    });
+    }, fixtureCatalog);
+    const summary = p.locator('#sessionSummary');
+    assert.match(await summary.textContent(), /1 questions will be shown to students/);
+    assert.match(await summary.textContent(), /Graphs: Graph basics \(1\)/);
     await p.locator('summary').click();
     assert.equal(await p.locator('#sessionTitle').inputValue(), 'Prepared fixture');
     assert.equal(await p.locator('#classGroup').inputValue(), '7');
@@ -102,9 +126,71 @@ const root = path.resolve(__dirname, '..');
     await p.locator('#time-choice').fill('');
     await p.getByRole('button', { name: 'Open lobby', exact: true }).click();
     await p.waitForFunction(() => Object.keys(window.savedTiming.timeLimits).length === 0);
+
+    // Empty selection: Open lobby must not silently agree to the whole bank.
+    await p.evaluate(() => {
+      window.savedTiming = undefined;
+      room = null;
+      state = null;
+      picked = new Set();
+      configure();
+    });
+    assert.match(await summary.textContent(), /No questions selected/);
+    assert.equal(await p.locator('#useAllBank').isChecked(), false);
+    await p.getByRole('button', { name: 'Open lobby', exact: true }).click();
+    assert.equal(
+      await p.locator('#formError:not([hidden])').textContent(),
+      'Choose a question set or explicitly confirm using the whole permitted bank.'
+    );
+    assert.equal(await p.evaluate(() => window.savedTiming), undefined);
+    assert.match(await summary.textContent(), /Use all 3 permitted questions/);
+    assert.match(await summary.textContent(), /OOP: Classes \(1\)/);
+    assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await p.locator('#useAllBank').check();
+    await p.getByRole('button', { name: 'Open lobby', exact: true }).click();
+    await p.waitForFunction(() => window.savedTiming);
+    assert.equal(await p.evaluate(() => window.savedTiming.allBank), true);
+    assert.deepEqual(await p.evaluate(() => window.savedTiming.taskIds), []);
+
+    // Mixed subjects: the summary lists every subject and set that will be sent.
+    await p.evaluate(() => {
+      window.savedTiming = undefined;
+      picked = new Set(['fixture-question', 'fixture-second', 'fixture-oop']);
+      configure();
+    });
+    assert.match(await summary.textContent(), /3 questions will be shown to students/);
+    assert.match(await summary.textContent(), /Graphs: Graph basics \(2\)/);
+    assert.match(await summary.textContent(), /OOP: Classes \(1\)/);
+
+    // Access is lost while the dialog is open: nothing is sent, and the loss is explained.
+    await p.evaluate(() => {
+      window.serverCatalog = {
+        sections: { graphs: 'Graphs' },
+        tasks: window.serverCatalog.tasks.filter((t) => t.section === 'graphs'),
+      };
+    });
+    await p.getByRole('button', { name: 'Open lobby', exact: true }).click();
+    await p.locator('#formError:not([hidden])').waitFor();
+    assert.equal(await p.evaluate(() => window.savedTiming), undefined);
+    assert.match(await summary.textContent(), /1 selected questions are no longer available/);
+    assert.equal(await p.evaluate(() => picked.size), 3);
+    await p.getByRole('button', { name: 'Open lobby', exact: true }).click();
+    assert.equal(
+      await p.locator('#formError:not([hidden])').textContent(),
+      'Remove the unavailable questions before opening the lobby.'
+    );
+    await p.getByRole('button', { name: 'Remove unavailable questions', exact: true }).click();
+    await p.getByText('2 questions will be shown to students', { exact: true }).waitFor();
+    await p.getByRole('button', { name: 'Open lobby', exact: true }).click();
+    await p.waitForFunction(() => window.savedTiming);
+    assert.deepEqual(await p.evaluate(() => window.savedTiming.taskIds), [
+      'fixture-question',
+      'fixture-second',
+    ]);
+    assert.equal(await p.evaluate(() => window.savedTiming.allBank), false);
     assert.deepEqual(errors, []);
     console.log(
-      'Timing UI: optional fields, restored values, validation, saved overrides and mobile layout passed'
+      'Session setup UI: timing fields, exact composition, empty-selection guard, explicit whole bank, mixed subjects and lost access passed'
     );
   } finally {
     await browser.close();

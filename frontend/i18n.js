@@ -23,7 +23,7 @@
   }
   const controller = new AbortController();
   const loadTimeout = setTimeout(() => controller.abort(), 5000);
-  const ready = fetch('/locales/ru.json?v=20261201', { signal: controller.signal })
+  const ready = fetch('/locales/ru.json?v=session-selection-20261130', { signal: controller.signal })
     .then((response) => {
       if (!response.ok) throw new Error('Language pack unavailable');
       return response.json();

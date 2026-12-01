@@ -182,6 +182,12 @@ def catalog_tasks(u):
     return [t for t in bank_tasks() if catalog.section_for(t) in sections(u)] + personal_tasks(u)
 
 
+def bank_signature(u, tasks=None):
+    """Отпечаток состава разрешённого банка: меняется при любой смене прав или наборов."""
+    ids = sorted(str(t["id"]) for t in (catalog_tasks(u) if tasks is None else tasks))
+    return hashlib.sha256("\n".join(ids).encode()).hexdigest()[:24]
+
+
 def bank_tasks():
     import bank
 

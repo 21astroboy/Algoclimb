@@ -392,6 +392,53 @@ function libraryItems() {
         (t.title + ' ' + t.prompt).toLowerCase().includes(questionFilter.toLowerCase()))
   );
 }
+const fill = (message, n) => tx(message).replace('{n}', n);
+// Состав занятия по фактическому списку id: разделы, наборы и точное число вопросов.
+function composition(ids) {
+  const byId = new Map(catalog.tasks.map((t) => [t.id, t]));
+  const unique = new Set(ids);
+  const groups = new Map();
+  let count = 0;
+  for (const id of unique) {
+    const t = byId.get(id);
+    if (!t) continue;
+    count++;
+    if (!groups.has(t.section)) groups.set(t.section, new Map());
+    const sets = groups.get(t.section);
+    const entry = sets.get(t.set) || { name: t.setName, count: 0 };
+    entry.count++;
+    sets.set(t.set, entry);
+  }
+  return { count, missing: unique.size - count, groups };
+}
+function compositionList(c) {
+  if (!c.count) return '';
+  return ui`<ul class="composition">${[...c.groups]
+    .map(
+      ([id, sets]) =>
+        ui`<li><b>${esc(tx(catalog.sections[id] || id))}</b>: ${[...sets.values()]
+          .map((s) => ui`${esc(s.name)} (${s.count})`)
+          .join(', ')}</li>`
+    )
+    .join('')}</ul>`;
+}
+function wholeBank() {
+  return composition(catalog.tasks.map((t) => t.id));
+}
+function selectionSummary() {
+  if (!picked.size)
+    return ui`<p class="muted">${esc(tx('No questions selected yet. The selection is kept while you switch subjects and sets.'))}</p>`;
+  const c = composition([...picked]);
+  return ui`<p class="composition-total"><b>${esc(fill('{n} questions selected for the session', c.count))}</b></p>${compositionList(c)}${
+    c.missing
+      ? ui`<p class="error">${esc(fill('{n} selected questions are no longer available to your account and will not be started. Remove them to continue.', c.missing))}</p>`
+      : ''
+  }`;
+}
+function removeUnavailable(ids) {
+  const known = new Set(catalog.tasks.map((t) => t.id));
+  return ids.filter((id) => known.has(id));
+}
 function libraryView() {
   const items = libraryItems();
   const visible = items.filter((t) => !setFilter || t.set === setFilter);
@@ -424,7 +471,17 @@ function libraryView() {
       )
       .join(
         ''
-      )}</div><div class="toolbar"><input id="questionSearch" aria-label="Search question titles" placeholder="Search question titles" value="${esc(questionFilter)}"><span>${button(
+      )}</div><div class="card selection-panel"><div class="heading"><h2>Session selection</h2><div class="row">${
+      composition([...picked]).missing
+        ? button(tx('Remove unavailable questions'), () => {
+            picked = new Set(removeUnavailable([...picked]));
+            render();
+          })
+        : ''
+    }${button(tx('Clear selection'), () => {
+      picked.clear();
+      render();
+    })}${button(tx('Configure session'), configure, true)}</div></div><div id="selectionSummary" aria-live="polite">${selectionSummary()}</div></div><div class="toolbar"><input id="questionSearch" aria-label="Search question titles" placeholder="Search question titles" value="${esc(questionFilter)}"><span>${button(
       tx('Search'),
       () => {
         questionFilter = $('questionSearch').value;
@@ -495,13 +552,7 @@ function libraryView() {
             ),
         ])
       )
-    )}</div><div class="space"></div><div class="card"><div class="heading"><h2 id="selectionCount" aria-live="polite">Questions · ${picked.size} selected</h2><div class="row">${button(
-      tx('Clear selection'),
-      () => {
-        picked.clear();
-        render();
-      }
-    )}${button(tx('Configure session'), configure, true)}</div></div><div class="toolbar"><span>${visible.length} matching questions</span><label for="randomCount">Random sample size</label><input id="randomCount" type="number" min="1" max="500" step="1" value="${randomSampleSize}">${button(tx('Preview random sample'), previewRandomSample)}</div>${table(
+    )}</div><div class="space"></div><div class="card"><div class="heading"><h2 id="selectionCount" aria-live="polite">Questions · ${picked.size} selected</h2></div><div class="toolbar"><span>${visible.length} matching questions</span><label for="randomCount">Random sample size</label><input id="randomCount" type="number" min="1" max="500" step="1" value="${randomSampleSize}">${button(tx('Preview random sample'), previewRandomSample)}</div>${table(
       [tx('Select'), tx('Question'), tx('Type'), tx('Level'), ''],
       visible.map((t) =>
         tr([
@@ -521,6 +572,7 @@ document.addEventListener('change', (e) => {
     e.target.checked ? picked.add(id) : picked.delete(id);
     if ($('selectionCount'))
       $('selectionCount').textContent = tx('Questions · ') + picked.size + tx(' selected');
+    if ($('selectionSummary')) $('selectionSummary').innerHTML = selectionSummary();
   }
 });
 function previewRandomSample() {
@@ -577,7 +629,7 @@ async function createRoom() {
   const r = await api('/rooms', {});
   return r.id;
 }
-async function configure() {
+async function configure(selection) {
   const timeTypes = [
     ['choice', tx('Multiple choice')],
     ['graph', tx('Build graph')],
@@ -587,15 +639,51 @@ async function configure() {
   ];
   const prep = state?.session?.status === 'lobby' ? state.session.preparation || {} : {};
   const savedLimits = prep.timeLimits || {};
-  const taskIds = picked.size ? [...picked] : prep.taskIds || [];
+  const taskIds = Array.isArray(selection)
+    ? selection
+    : picked.size
+      ? [...picked]
+      : prep.taskIds || [];
   const importId = pendingImport || prep.importId || null;
+  const comp = composition(taskIds);
+  const bank = wholeBank();
+  const empty = !importId && !taskIds.length;
+  // Итог показывает ровно то, что уйдёт на сервер; пустой выбор не превращается в «весь банк» молча.
+  const summary = importId
+    ? ui`<strong>${esc(tx('One-session JSON bank'))}</strong><span>${esc(tx('Separate bank · used for this session only'))}</span>`
+    : empty
+      ? ui`<strong>${esc(tx('No questions selected'))}</strong><span>${esc(tx('Choose a set in the library. A session never falls back to the whole bank on its own.'))}</span><div class="row">${button(
+          tx('Back to library'),
+          async () => {
+            closeModal();
+            await navigate('library');
+          }
+        )}</div>${
+          bank.count
+            ? ui`<label class="checkrow"><input type="checkbox" id="useAllBank" ${prep.allBank && !Array.isArray(selection) ? 'checked' : ''}> ${esc(fill('Use all {n} permitted questions', bank.count))}</label>${compositionList(bank)}`
+            : ui`<span>${esc(tx('Your permitted library has no questions yet.'))}</span>`
+        }`
+      : ui`<strong>${esc(fill('{n} questions will be shown to students', comp.count))}</strong>${compositionList(comp)}${
+          comp.missing
+            ? ui`<p class="error">${esc(fill('{n} selected questions are no longer available to your account and will not be started. Remove them to continue.', comp.missing))}</p><div class="row">${button(
+                tx('Remove unavailable questions'),
+                async () => {
+                  const kept = removeUnavailable(taskIds);
+                  picked = new Set(kept);
+                  closeModal();
+                  if (page === 'library') render();
+                  await configure(kept);
+                }
+              )}</div>`
+            : ''
+        }<span>${esc(tx('Your library stays unchanged'))}</span>`;
   const configuredGeo =
     state?.session?.status === 'lobby' && state.session.attendanceSettings?.enabled
       ? state.session.attendanceSettings
       : null;
   modal(
     tx('Prepare session'),
-    ui`<p class="muted">Prepare your classroom, then invite students. The quiz starts only when you press Start in the lobby.</p><div class="session-summary"><strong>${importId ? tx('One-session JSON bank') : taskIds.length ? taskIds.length + ' selected questions' : tx('Available question bank')}</strong><span>${importId ? tx('Separate bank · used for this session only') : tx('Your library stays unchanged')}</span></div><section class="setup-section"><h3>1 · Class details</h3><div class="setup-grid"><div>${input('sessionTitle', tx('Session title'), prep.title || tx('Class · ') + new Date().toLocaleDateString())}</div><div>${input('classGroup', tx('Group / cohort number'), prep.stream || '1', 'number')}</div></div>${field(
+    ui`<p class="muted">Prepare your classroom, then invite students. The quiz starts only when you press Start in the lobby.</p><div class="session-summary" id="sessionSummary">${summary}</div><section class="setup-section"><h3>1 · Class details</h3><div class="setup-grid"><div>${input('sessionTitle', tx('Session title'), prep.title || tx('Class · ') + new Date().toLocaleDateString())}</div><div>${input('classGroup', tx('Group / cohort number'), prep.stream || '1', 'number')}</div></div>${field(
       'revealMode',
       tx('Show answer correctness'),
       [
@@ -608,6 +696,26 @@ async function configure() {
       tx('Open lobby'),
       () =>
         formTask(async () => {
+          const allBank = empty && $('useAllBank')?.checked === true;
+          if (empty && !allBank)
+            throw new Error(
+              tx('Choose a question set or explicitly confirm using the whole permitted bank.')
+            );
+          if (comp.missing)
+            throw new Error(tx('Remove the unavailable questions before opening the lobby.'));
+          if (!importId) {
+            // Права могли измениться, пока диалог был открыт: сверяем состав со свежим каталогом.
+            await refreshCatalog();
+            const fresh = allBank ? wholeBank() : composition(taskIds);
+            if (fresh.missing || fresh.count !== (allBank ? bank.count : comp.count)) {
+              closeModal();
+              if (page === 'library') render();
+              await configure(taskIds);
+              throw new Error(
+                tx('Your permitted library changed. Review the updated composition and try again.')
+              );
+            }
+          }
           const timeLimits = {};
           for (const [type, label] of timeTypes) {
             const raw = $('time-' + type).value.trim();
@@ -644,6 +752,7 @@ async function configure() {
             geo,
             taskIds,
             importId,
+            allBank,
             stream: group,
             timeLimits,
           });
@@ -652,6 +761,7 @@ async function configure() {
             taskIds,
             stream: group,
             importId,
+            allBank,
             timeLimits,
           };
           localStorage.setItem('ac.prep.' + room, JSON.stringify(prep));
@@ -763,7 +873,7 @@ function connectRoom() {
       state = { ...state, ...m };
       if (page === 'lobby') render();
     }
-    if (m.type === 'startRejected') toast(m.error);
+    if (m.type === 'startRejected') toast(tx(m.error));
   };
   ws.onclose = (e) => {
     if (socket !== ws || room !== currentRoom) return;
@@ -978,24 +1088,55 @@ function lobbyView() {
         await navigator.clipboard.writeText(state.joinUrl);
         toast(tx('Join link copied.'));
       }
-    )}</div><div class="card"><h3>Session settings</h3><p>${esc(prep.title || tx('Session'))}<br>${prep.taskIds?.length || state.roundTotal || tx('Available')} questions</p>${
-      !running && !finished
-        ? button(
-            tx('Start session'),
-            () => {
-              send({ type: 'setStream', stream: prep.stream || 1 });
-              send({
-                type: 'start',
-                taskIds: prep.taskIds,
-                importId: prep.importId,
-                title: prep.title,
-              });
-            },
-            true
-          )
-        : ''
+    )}</div><div class="card"><h3>Session settings</h3><p>${esc(prep.title || tx('Session'))}</p>${
+      running || finished ? ui`<p>${state.roundTotal} questions</p>` : lobbySelection(prep)
+    }${
+      !running && !finished && !lobbyReady(prep)
+        ? button(tx('Prepare session'), configure, true)
+        : !running && !finished
+          ? button(
+              tx('Start session'),
+              () => {
+                send({ type: 'setStream', stream: prep.stream || 1 });
+                send({
+                  type: 'start',
+                  taskIds: prep.taskIds,
+                  importId: prep.importId,
+                  title: prep.title,
+                });
+              },
+              true
+            )
+          : ''
     }</div></aside></div>`
   );
+}
+// Чужую комнату администратор видит через свой каталог, поэтому недоступность считаем только владельцу.
+function lobbyMissing(prep) {
+  if (prep.importId || rooms.find((r) => r.id === room)?.owner_id !== me.id) return 0;
+  return composition(prep.taskIds || []).missing;
+}
+function lobbyReady(prep) {
+  return Boolean(prep.importId || prep.taskIds?.length || prep.allBank) && !lobbyMissing(prep);
+}
+// Что именно запустится по Start: тот же состав, который сохранён на сервере.
+function lobbySelection(prep) {
+  if (prep.importId) return ui`<p>${esc(tx('One-session JSON bank'))}</p>`;
+  const ids = prep.taskIds || [];
+  if (ids.length) {
+    const c = composition(ids);
+    const missing = lobbyMissing(prep);
+    return ui`<p class="composition-total"><b>${esc(fill(missing ? '{n} questions selected for the session' : '{n} questions will be shown to students', ids.length))}</b></p>${compositionList(c)}${
+      missing
+        ? ui`<p class="error">${esc(fill('{n} selected questions are no longer available to your account and will not be started. Remove them to continue.', missing))}</p>`
+        : ''
+    }`;
+  }
+  if (prep.allBank) {
+    const c = wholeBank();
+    return ui`<p class="composition-total"><b>${esc(fill('All {n} permitted questions', c.count))}</b></p>${compositionList(c)}`;
+  }
+  return ui`<p class="error">${esc(tx('No questions selected. Prepare the session and choose a set before starting.'))}</p>`;
 }
 async function markAttendance(nick, status) {
   await api('/rooms/' + room + '/attendance', { nick, status });

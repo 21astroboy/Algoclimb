@@ -1469,18 +1469,65 @@ class Game:
             else:
                 ids = msg.get("taskIds")
                 if isinstance(ids, list) and ids:
+                    available = {t["id"]: t for t in self.available_tasks()}
+                    # В комнате преподавателя права перепроверяются на старте: недоступные
+                    # вопросы не запускаются и не выбрасываются из выбора молча.
+                    if self.owner_id and any(
+                        not isinstance(i, str) or i not in available for i in ids
+                    ):
+                        return await self.send(
+                            ws,
+                            {
+                                "type": "startRejected",
+                                "reason": "unavailable",
+                                "unavailable": sum(
+                                    not isinstance(i, str) or i not in available for i in ids
+                                ),
+                                "error": "Some selected questions are no longer available to this account. Review the selection and prepare the session again.",
+                            },
+                        )
                     seen = set()
                     order = []
                     for i in ids:
                         if isinstance(i, str) and i not in seen:
                             seen.add(i)
-                            available = {t["id"]: t for t in self.available_tasks()}
                             if i in available:
                                 order.append(available[i])
                     self.order = order
                 else:
+                    if self.owner_id:
+                        # Пустой выбор не означает «весь банк» без явного подтверждения.
+                        if msg.get("allBank") is not True:
+                            return await self.send(
+                                ws,
+                                {
+                                    "type": "startRejected",
+                                    "reason": "empty",
+                                    "error": "Choose a question set or explicitly confirm using the whole permitted bank.",
+                                },
+                            )
+                        owner = accounts.user(self.owner_id)
+                        confirmed = msg.get("bankSignature")
+                        if confirmed and (not owner or accounts.bank_signature(owner) != confirmed):
+                            return await self.send(
+                                ws,
+                                {
+                                    "type": "startRejected",
+                                    "reason": "changed",
+                                    "error": "Your permitted bank changed after you confirmed it. Review the composition and confirm again.",
+                                },
+                            )
                     self.order = self.select_tasks()
             if not self.order:
+                if self.owner_id:
+                    await self.send(
+                        ws,
+                        {
+                            "type": "startRejected",
+                            "reason": "empty",
+                            "error": "No questions are available to start this session.",
+                        },
+                    )
                 return
             if self.owner_id:
                 u = accounts.user(self.owner_id)

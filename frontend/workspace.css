@@ -1117,3 +1117,30 @@ button.active:not(:disabled):active {
 .two > .card {
   min-width: 0;
 }
+.selection-panel {
+  margin-bottom: 16px;
+}
+.selection-panel .heading {
+  margin-bottom: 8px;
+}
+.composition {
+  margin: 6px 0 10px;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+.composition li {
+  margin: 3px 0;
+}
+.session-summary .composition,
+.session-summary .checkrow {
+  font-size: 14px;
+}
+.session-summary .error {
+  margin: 0;
+}
+.card p.composition-total {
+  color: #19263c;
+}
+.card p.error {
+  color: #b62f42;
+}
