@@ -95,3 +95,7 @@ bound before applying, with no partial mutation on error. Server-side permitted-
 
 `reportFilename()` includes the session title, stream/group, date, session ID and export scope; it removes path
 separators/control characters while retaining Cyrillic. Never translate or discard the user's session title.
+
+## Public import examples
+
+`frontend/examples/db-basics.ru.json` is an intentionally public 20-question teaching sample with answer keys, not a private bank. The upload dialog links to that file and asynchronously renders its first question as a JSON-format preview. Keep the preview derived from the download, preserve question text across EN/RU switches, and never import merely because the preview/download is opened. Preview failure must leave manual upload working. Browser coverage is `tools/check_import_examples.cjs`; bank validation and executable SQL examples are checked in `backend/test_import_bank.py`.

@@ -1,0 +1,358 @@
+[
+  {
+    "id": "db-example-row",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 40,
+    "title": "Строка реляционной таблицы",
+    "prompt": "В таблице Students(id, name, group_id) одна строка хранит сведения об одном студенте. Как называется такая строка в реляционной модели?",
+    "options": ["Индекс", "Кортеж", "Схема базы данных", "Внешний ключ"],
+    "answer": 1
+  },
+  {
+    "id": "db-example-primary-key",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 40,
+    "title": "Первичный ключ",
+    "prompt": "Какое требование предъявляется к объявленному PRIMARY KEY в стандартной реляционной схеме?",
+    "options": [
+      "Значение может повторяться, если строки стоят рядом",
+      "Значение обязательно должно быть строкой",
+      "Значение однозначно идентифицирует строку и не может быть NULL",
+      "Он всегда состоит ровно из одного столбца"
+    ],
+    "answer": 2
+  },
+  {
+    "id": "db-example-foreign-key",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 40,
+    "title": "Проверка внешнего ключа",
+    "prompt": "Groups(id PRIMARY KEY) содержит только id = 1 и 2. Students.group_id ссылается на Groups.id. Проверка внешних ключей включена. Что произойдёт при вставке студента с group_id = 99?",
+    "options": [
+      "Вставка будет отклонена из-за отсутствия связанной группы",
+      "Группа 99 будет создана автоматически",
+      "group_id автоматически заменится на 1",
+      "Вставка удалит остальные группы"
+    ],
+    "answer": 0
+  },
+  {
+    "id": "db-example-one-to-many",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 40,
+    "title": "Связь один ко многим",
+    "prompt": "Каждый студент принадлежит ровно одной группе, в группе может быть много студентов. Какое поле добавить в Students для обычной реализации этой связи с Groups(id)?",
+    "options": [
+      "students_count — число студентов",
+      "group_name без каких-либо ограничений",
+      "student_id как внешний ключ на другую строку Students",
+      "group_id NOT NULL как внешний ключ на Groups(id)"
+    ],
+    "answer": 3
+  },
+  {
+    "id": "db-example-many-to-many",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 2,
+    "timeLimit": 60,
+    "title": "Связь многие ко многим",
+    "prompt": "Студент может посещать несколько курсов, а курс — иметь нескольких студентов. Одна и та же пара студент–курс не должна повторяться. Какая таблица связей подходит?",
+    "options": [
+      "Students(student_id, course_ids_text) со списком ID через запятую",
+      "Enrollments(student_id, course_id), два внешних ключа и PRIMARY KEY(student_id, course_id)",
+      "Courses(course_id, one_student_id) без других таблиц",
+      "Enrollments(student_id PRIMARY KEY, course_id), запрещающая студенту иметь второй курс"
+    ],
+    "answer": 1
+  },
+  {
+    "id": "db-example-where",
+    "type": "blank",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 60,
+    "title": "SQL: фильтрация строк",
+    "prompt": "Заполните пропуск: выберите имена студентов только из группы 2.",
+    "template": "SELECT name FROM Students ___ group_id = 2;",
+    "blanks": [
+      {
+        "answer": "WHERE",
+        "options": ["ORDER BY", "WHERE", "GROUP BY", "HAVING"]
+      }
+    ]
+  },
+  {
+    "id": "db-example-null",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 40,
+    "title": "SQL: проверка NULL",
+    "prompt": "Какое условие выбирает строки, у которых email отсутствует и представлен SQL NULL?",
+    "options": ["email IS NULL", "email = NULL", "email = 'NULL'", "email = ''"],
+    "answer": 0
+  },
+  {
+    "id": "db-example-count",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 60,
+    "title": "SQL: COUNT и NULL",
+    "prompt": "В таблице Scores три строки: (id, score) = (1, 10), (2, NULL), (3, 20). Что вернёт SELECT COUNT(score) FROM Scores?",
+    "options": ["3", "0", "2", "NULL"],
+    "answer": 2
+  },
+  {
+    "id": "db-example-distinct",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 50,
+    "title": "SQL: DISTINCT",
+    "prompt": "В таблице Students значения group_id равны 1, 1, 2, 2, 2. Сколько строк вернёт SELECT DISTINCT group_id FROM Students?",
+    "options": ["5", "1", "3", "2"],
+    "answer": 3
+  },
+  {
+    "id": "db-example-order-by",
+    "type": "blank",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 70,
+    "title": "SQL: сортировка и LIMIT",
+    "prompt": "Orders(id, total) содержит (1, 100), (2, 300), (3, 200). Запрос SELECT id FROM Orders ORDER BY total DESC, id ASC LIMIT 2; возвращает две строки. Впишите их id по порядку, без пояснений.",
+    "template": "Первая строка: ___; вторая строка: ___.",
+    "blanks": [
+      {
+        "answer": "2"
+      },
+      {
+        "answer": "3"
+      }
+    ]
+  },
+  {
+    "id": "db-example-inner-join",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 2,
+    "timeLimit": 90,
+    "title": "SQL: количество строк INNER JOIN",
+    "prompt": "Students(id, name): (1, 'Анна'), (2, 'Борис'). Enrollments(student_id, course): (1, 'SQL'), (1, 'Python'), (3, 'Graphs'). Для этой задачи внешние ключи не заданы. Сколько строк вернёт SELECT s.id, e.course FROM Students s INNER JOIN Enrollments e ON e.student_id = s.id;?",
+    "options": ["1", "2", "3", "4"],
+    "answer": 1
+  },
+  {
+    "id": "db-example-left-join",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 2,
+    "timeLimit": 90,
+    "title": "SQL: найти студентов без записей",
+    "prompt": "Students содержит id 1 и 2. Enrollments(id PRIMARY KEY, student_id) содержит только (10, 1). Какой результат вернёт SELECT s.id FROM Students s LEFT JOIN Enrollments e ON e.student_id = s.id WHERE e.id IS NULL;?",
+    "options": ["Только id 2", "Только id 1", "Оба id: 1 и 2", "Ни одной строки"],
+    "answer": 0
+  },
+  {
+    "id": "db-example-having",
+    "type": "blank",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 2,
+    "timeLimit": 70,
+    "title": "SQL: фильтрация групп",
+    "prompt": "Впишите ключевое слово: оставить только группы с числом студентов не меньше 10.",
+    "template": "SELECT group_id, COUNT(*) FROM Students GROUP BY group_id ___ COUNT(*) >= 10;",
+    "blanks": [
+      {
+        "answer": "HAVING",
+        "options": ["WHERE", "HAVING", "ORDER BY", "LIMIT"]
+      }
+    ]
+  },
+  {
+    "id": "db-example-update",
+    "type": "blank",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 70,
+    "title": "SQL: изменение выбранной строки",
+    "prompt": "Заполните два пропуска так, чтобы изменить email только у студента с id = 7.",
+    "template": "UPDATE Students ___ email = 'new@example.org' ___ id = 7;",
+    "blanks": [
+      {
+        "answer": "SET",
+        "options": ["SET", "VALUES", "FROM", "SELECT"]
+      },
+      {
+        "answer": "WHERE",
+        "options": ["HAVING", "ORDER BY", "WHERE", "GROUP BY"]
+      }
+    ]
+  },
+  {
+    "id": "db-example-delete",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 50,
+    "title": "SQL: DELETE без WHERE",
+    "prompt": "Таблица TempRows содержит 5 строк. Команда DELETE FROM TempRows; выполнена успешно и зафиксирована. Триггеров нет. Что произойдёт?",
+    "options": [
+      "Удалится только последняя строка",
+      "Исчезнет определение таблицы вместе со столбцами",
+      "Все строки удалятся, определение таблицы сохранится",
+      "Удалятся только строки с NULL"
+    ],
+    "answer": 2
+  },
+  {
+    "id": "db-example-index",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 2,
+    "timeLimit": 60,
+    "title": "Индекс: польза и стоимость",
+    "prompt": "Какое утверждение об обычном индексе по столбцу таблицы верно?",
+    "options": [
+      "Любой индекс ускоряет абсолютно все запросы",
+      "Индекс всегда запрещает повторяющиеся значения",
+      "Индекс не занимает место на диске",
+      "Индекс может ускорить подходящий поиск, но требует места и обновления при изменении данных"
+    ],
+    "answer": 3
+  },
+  {
+    "id": "db-example-result-order",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 50,
+    "title": "Порядок строк результата",
+    "prompt": "SELECT id FROM Students выполнен без ORDER BY. Можно ли полагаться на то, что строки всегда придут по возрастанию id?",
+    "options": [
+      "Да, если id — первичный ключ",
+      "Нет: нужный порядок результата следует явно задать через ORDER BY",
+      "Да, если строки однажды вставили по возрастанию",
+      "Да, если таблица содержит меньше 1000 строк"
+    ],
+    "answer": 1
+  },
+  {
+    "id": "db-example-second-nf",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 2,
+    "timeLimit": 90,
+    "title": "Нормализация: вторая нормальная форма",
+    "prompt": "Enrollments(student_id, course_id, student_name, grade) имеет единственный кандидатный ключ (student_id, course_id). Задано student_id → student_name, а grade зависит от всей пары. Предполагается 1НФ. Что мешает 2НФ?",
+    "options": [
+      "Неключевой student_name зависит только от части составного ключа",
+      "В таблице слишком мало столбцов",
+      "Название grade записано по-английски",
+      "Любой составной ключ сам по себе запрещён во 2НФ"
+    ],
+    "answer": 0
+  },
+  {
+    "id": "db-example-third-nf",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 2,
+    "timeLimit": 90,
+    "title": "Нормализация: отдел и сотрудник",
+    "prompt": "Employees(employee_id, department_id, department_name): единственный кандидатный ключ employee_id; employee_id → department_id и department_id → department_name. В отделе может быть много сотрудников. Как устранить эту транзитивную зависимость?",
+    "options": [
+      "Добавить индекс на department_name и оставить всё как есть",
+      "Дублировать department_name во втором столбце",
+      "Разделить на Employees(employee_id, department_id) и Departments(department_id, department_name), связав их внешним ключом",
+      "Заменить employee_id на порядковый номер строки в текущем SELECT"
+    ],
+    "answer": 2
+  },
+  {
+    "id": "db-example-atomicity",
+    "type": "choice",
+    "section": "db",
+    "block": "db-basics-example",
+    "setName": "Базы данных: основы (пример)",
+    "topic": "db",
+    "level": 1,
+    "timeLimit": 60,
+    "title": "Транзакции: атомарность",
+    "prompt": "Перевод денег состоит из списания с A и зачисления на B. Оба действия находятся в одной транзакции. После списания возникла ошибка, и приложение успешно выполнило ROLLBACK всей транзакции. Что требует атомарность?",
+    "options": [
+      "Списание обязательно останется, иначе операция будет слишком медленной",
+      "Зачисление выполнится автоматически в следующей сессии",
+      "Из базы удалятся оба счёта",
+      "Ни списание, ни зачисление этой транзакции не останутся зафиксированными"
+    ],
+    "answer": 3
+  }
+]

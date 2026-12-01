@@ -418,5 +418,12 @@
   "disconnected": "отключился",
   "Some sampled questions are no longer available. Refresh the library and try again.": "Часть вопросов больше недоступна. Обновите библиотеку и попробуйте снова.",
   "A session can contain at most 500 selected questions.": "В занятии может быть не больше 500 выбранных вопросов.",
-  ": enter whole seconds from 5 to 3600 or leave blank.": ": введите целое число секунд от 5 до 3600 или оставьте поле пустым."
+  ": enter whole seconds from 5 to 3600 or leave blank.": ": введите целое число секунд от 5 до 3600 или оставьте поле пустым.",
+  "JSON examples": "Примеры JSON",
+  "Download a ready-to-import Russian DB bank with 20 questions. This public sample includes correct answers. Select DB when importing it; downloading does not change your library.": "Скачайте готовый банк из 20 вопросов по БД на русском. Этот открытый пример содержит правильные ответы. При импорте выберите БД; скачивание не меняет библиотеку.",
+  "Download DB example · 20 questions": "Скачать пример по БД · 20 вопросов",
+  "Show JSON structure": "Показать структуру JSON",
+  "A bank is an array of question objects. For multiple choice, answer is the correct option index starting at 0. This preview shows the first question; the downloadable file contains all 20.": "Банк — это массив объектов вопросов. Для выбора ответа answer — индекс верного варианта с нуля. Здесь показан первый вопрос, а в файле — все 20.",
+  "Loading example…": "Загрузка примера…",
+  "Could not load the preview. Use the download link or reopen this dialog.": "Не удалось загрузить образец. Воспользуйтесь ссылкой скачивания или откройте окно заново."
 }

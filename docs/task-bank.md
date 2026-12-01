@@ -384,3 +384,7 @@ belong on the server; never embed a private bank in public frontend assets.
 JSON syntax validation does not validate the full task schema. Use the
 [public demo bank](../backend/data/task-bank.example.json) and the
 [English screenshot fixture](../tools/fixtures/screenshot-bank.en.json) as working references.
+
+## Downloadable starter bank
+
+[Russian DB basics: 20 importable questions](../frontend/examples/db-basics.ru.json), with [teacher answer notes](examples/db-basics.ru.md). The same file and a one-question format preview are available in **Upload JSON**. The public sample includes correct answers; downloading does not create a set.
