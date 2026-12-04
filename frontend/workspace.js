@@ -639,6 +639,14 @@ async function createRoom() {
   return r.id;
 }
 function locationFailure(error) {
+  const explanation = locationExplanation(error);
+  return [1, 2, 3].includes(error?.code)
+    ? explanation +
+        ` [GEO_${error.code}; permission=${error.permission || 'unknown'}] ` +
+        String(error.message || '').slice(0, 180)
+    : explanation;
+}
+function locationExplanation(error) {
   if (error?.code === 1)
     return tx(
       'Location permission was denied. In Safari, allow Location for this website and enable Location Services in device settings. You can also switch off this check and confirm attendance manually.'
@@ -665,13 +673,30 @@ function browserLocation() {
         tx('This page blocks geolocation. Open the HTTPS site directly, outside embedded frames.')
       )
     );
-  return new Promise((resolve, reject) =>
-    navigator.geolocation.getCurrentPosition(resolve, reject, {
-      enableHighAccuracy: true,
-      timeout: 15000,
-      maximumAge: 0,
+  const attempt = (enableHighAccuracy, timeout, maximumAge) =>
+    new Promise((resolve, reject) =>
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy,
+        timeout,
+        maximumAge,
+      })
+    );
+  // Indoor GPS can fail even after permission was granted. Retry using the
+  // device's normal provider; reported accuracy still controls attendance.
+  return attempt(true, 20000, 0)
+    .catch((error) => {
+      if (error?.code !== 2 && error?.code !== 3) throw error;
+      return attempt(false, 30000, 30000);
     })
-  );
+    .catch(async (error) => {
+      let permission = 'unknown';
+      try {
+        permission = (await navigator.permissions.query({ name: 'geolocation' })).state;
+      } catch (_) {
+        /* Optional API: Safari versions may not support querying it. */
+      }
+      throw { code: error.code, message: error.message, permission };
+    });
 }
 async function configure(selection) {
   const timeTypes = [

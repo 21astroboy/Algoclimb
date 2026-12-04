@@ -351,3 +351,5 @@ Start with [AGENTS.md](AGENTS.md) and the [agent handbook](agents/README.md). Th
 A [ready-to-import 20-question Russian DB example](frontend/examples/db-basics.ru.json) is available directly in **Upload JSON**, with an expandable format preview. [Teacher answer notes](docs/examples/db-basics.ru.md).
 
 [Location attendance and Safari setup](docs/attendance.md): optional radius checking, a teacher location test, clear failure messages and manual presence review.
+
+Location troubleshooting: automatic retry with normal accuracy and local diagnostic codes are described in [attendance](docs/attendance.md).

@@ -260,3 +260,5 @@ Previewing or downloading never imports automatically. See the [JSON](../fronten
 ## Location attendance: setup and Safari troubleshooting
 
 See the [complete location attendance guide](attendance.md) for the enable/check/save workflow, Safari permissions, uncertainty statuses, manual decisions, export behavior and stored data. The preparation action row no longer overlays the checkbox; **Check my location** reports accuracy and actionable failures before opening the lobby.
+
+See [attendance diagnostics](attendance.md) for automatic retry and browser permission error codes.

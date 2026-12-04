@@ -35,7 +35,7 @@ After changing a denied permission, retry **Check my location**, reloading the s
 
 - **Permission denied:** review both permission layers, or uncheck location attendance and use manual presence.
 - **Position unavailable:** the device/OS could not produce a position; try another device or manual confirmation.
-- **Timeout:** no reading arrived within 15 seconds; retry when conditions improve.
+- **Timeout:** no reading arrived within up to 50 seconds across two attempts; retry when conditions improve.
 - **Insecure/embedded page:** open the HTTPS application directly. Ordinary public HTTP/IP URLs do not provide
   browser geolocation; local development may be treated specially by the browser.
 - **Imprecise teacher location:** the reported accuracy must not exceed the chosen radius. Do not interpret
@@ -47,7 +47,7 @@ rejected before those room settings are changed. You can turn the optional check
 ## Student: one reading on demand
 
 After joining, the student sees **Confirm attendance** if location attendance is enabled. Clicking it requests a
-fresh reading with a 15-second timeout and no cached position preference. The request uses that student's private
+fresh reading with a 20-second high-accuracy attempt, followed on timeout/unavailability by a 30-second normal-accuracy attempt (cached positions up to 30 seconds old are allowed). The request uses that student's private
 resume secret and nickname for the current room. Rejoining restores the same participant; a nickname alone cannot
 submit another participant's presence.
 
@@ -94,3 +94,5 @@ recovery snapshot, not a public attendance response. The public options endpoint
 on the checkbox at five viewport sizes, permission/error paths, accuracy/radius validation, EN/RU and independent
 student fallback. Backend tests verify uncertainty, stale readings, private identity, manual overrides and no partial
 room mutation on invalid location settings. These tests do not replace an indoor field trial on actual student devices.
+
+Diagnostic errors include `GEO_1` (permission), `GEO_2` (provider unavailable), or `GEO_3` (timeout), the optional browser permission state, and the native browser message. These are displayed locally; no coordinates are included in diagnostics. A granted browser permission does not guarantee that the device can obtain a position.

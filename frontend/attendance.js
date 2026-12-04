@@ -43,13 +43,18 @@
         await send({ unavailable: true });
         status.textContent = 'Location unavailable here. Ask the teacher to confirm attendance.';
       } else {
-        const pos = await new Promise((resolve, reject) =>
-          navigator.geolocation.getCurrentPosition(resolve, reject, {
-            enableHighAccuracy: true,
-            timeout: 15000,
-            maximumAge: 0,
-          })
-        );
+        const attempt = (enableHighAccuracy, timeout, maximumAge) =>
+          new Promise((resolve, reject) =>
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              enableHighAccuracy,
+              timeout,
+              maximumAge,
+            })
+          );
+        const pos = await attempt(true, 20000, 0).catch((error) => {
+          if (error?.code !== 2 && error?.code !== 3) throw error;
+          return attempt(false, 30000, 30000);
+        });
         await send({
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
@@ -58,6 +63,12 @@
         });
       }
     } catch (e) {
+      let permission = 'unknown';
+      try {
+        permission = (await navigator.permissions.query({ name: 'geolocation' })).state;
+      } catch (_) {
+        /* Optional permission diagnostics only. */
+      }
       const reason =
         e.code === 1
           ? 'Location permission denied. Allow it in your browser and device settings, or ask the teacher.'
@@ -66,13 +77,16 @@
             : e.code === 3
               ? 'Location request timed out. Try again or ask the teacher.'
               : 'Unable to verify location. Ask the teacher for manual review.';
-      status.textContent = reason + ' You can continue the quiz.';
+      const diagnostic = [1, 2, 3].includes(e.code)
+        ? ` [GEO_${e.code}; permission=${permission}] ` + String(e.message || '').slice(0, 180)
+        : ' [ATTENDANCE_REQUEST]';
+      status.textContent = reason + diagnostic + ' You can continue the quiz.';
       try {
         const result = await send({ unavailable: true });
         status.textContent =
-          reason + ' ' + (labels[result.status] || '') + ' You can continue the quiz.';
+          reason + diagnostic + ' ' + (labels[result.status] || '') + ' You can continue the quiz.';
       } catch (_) {
-        status.textContent = reason + ' You can continue the quiz.';
+        status.textContent = reason + diagnostic + ' You can continue the quiz.';
       }
     } finally {
       pending = false;

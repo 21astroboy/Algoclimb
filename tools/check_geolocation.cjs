@@ -90,8 +90,9 @@ const root = path.resolve(__dirname, '..');
       };
       openRoom = async () => {};
       window.geoStub = {
-        getCurrentPosition(ok, no) {
+        getCurrentPosition(ok, no, options) {
           window.geoCalls++;
+          if (window.geoMode === 'fallback' && options.enableHighAccuracy) return no({ code: 2 });
           const code = { denied: 1, unavailable: 2, timeout: 3 }[window.geoMode];
           if (code) return no({ code, message: 'Browser location failure' });
           ok({
@@ -157,6 +158,16 @@ const root = path.resolve(__dirname, '..');
       );
       assert.equal(await p.evaluate(() => window.geoPosts.length), 0);
     }
+    await p.evaluate(() => {
+      closeModal();
+      configure();
+      window.geoMode = 'fallback';
+    });
+    await p.locator('#geoEnabled').check();
+    const beforeFallback = await p.evaluate(() => window.geoCalls);
+    await p.getByRole('button', { name: 'Check my location', exact: true }).click();
+    await p.locator('#geoStatus').filter({ hasText: 'Location ready' }).waitFor();
+    assert.equal(await p.evaluate(() => window.geoCalls), beforeFallback + 2);
     await p.locator('#geoEnabled').uncheck();
     await p.getByRole('button', { name: 'Open lobby', exact: true }).click();
     await p.waitForFunction(() => window.geoPosts.length === 1);
@@ -240,7 +251,14 @@ const root = path.resolve(__dirname, '..');
       Object.defineProperty(navigator, 'geolocation', {
         configurable: true,
         value: {
-          getCurrentPosition(ok, no) {
+          getCurrentPosition(ok, no, options) {
+            if (window.studentFallback) {
+              if (options.enableHighAccuracy) return no({ code: 3 });
+              return ok({
+                coords: { latitude: 55, longitude: 37, accuracy: 80 },
+                timestamp: Date.now(),
+              });
+            }
             no({ code: 1 });
           },
         },
@@ -280,6 +298,13 @@ const root = path.resolve(__dirname, '..');
     assert(!('latitude' in studentPosts[0]));
     await student.getByRole('button', { name: 'Answer quiz', exact: true }).click();
     await student.getByRole('button', { name: 'Answer still works', exact: true }).waitFor();
+    await student.evaluate(() => {
+      window.studentFallback = true;
+    });
+    await student.getByRole('button', { name: 'Confirm attendance', exact: true }).click();
+    await student.getByText('Attendance needs teacher review', { exact: true }).waitFor();
+    assert.equal(studentPosts.length, 2);
+    assert.equal(studentPosts[1].accuracy, 80);
     assert.deepEqual(errors, []);
     console.log(
       `${process.env.BROWSER_ENGINE || 'chromium'} geolocation: unobstructed native checkbox, five viewport sizes, denial/unavailable/timeout, radius/accuracy, optional save, cached reading, EN/RU and independent student fallback passed`
