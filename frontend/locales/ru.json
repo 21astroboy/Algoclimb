@@ -444,5 +444,22 @@
   "Show JSON structure": "Показать структуру JSON",
   "A bank is an array of question objects. For multiple choice, answer is the correct option index starting at 0. This preview shows the first question; the downloadable file contains all 20.": "Банк — это массив объектов вопросов. Для выбора ответа answer — индекс верного варианта с нуля. Здесь показан первый вопрос, а в файле — все 20.",
   "Loading example…": "Загрузка примера…",
-  "Could not load the preview. Use the download link or reopen this dialog.": "Не удалось загрузить образец. Воспользуйтесь ссылкой скачивания или откройте окно заново."
+  "Could not load the preview. Use the download link or reopen this dialog.": "Не удалось загрузить образец. Воспользуйтесь ссылкой скачивания или откройте окно заново.",
+  "Optional. Your browser determines the class center; students are checked against the selected radius. You can always confirm attendance manually.": "Необязательно. Браузер определяет центр аудитории; положение студентов проверяется в выбранном радиусе. Посещаемость всегда можно подтвердить вручную.",
+  "Check your position while you are in the classroom. Allow location access in Safari and in your device settings.": "Проверяйте положение, находясь в аудитории. Разрешите геолокацию в Safari и в настройках устройства.",
+  "Check my location": "Проверить моё положение",
+  "Location will be requested when you check it or open the lobby.": "Положение будет запрошено при проверке или открытии лобби.",
+  "Location permission was denied. In Safari, allow Location for this website and enable Location Services in device settings. You can also switch off this check and confirm attendance manually.": "Доступ к геолокации запрещён. В Safari разрешите геопозицию для этого сайта и включите службы геолокации в настройках устройства. Можно отключить эту проверку и подтверждать посещение вручную.",
+  "The device could not determine your location. Check Location Services or try another device. Manual attendance is still available.": "Устройство не смогло определить положение. Проверьте службы геолокации или попробуйте другое устройство. Ручное подтверждение посещения доступно.",
+  "Location request timed out. Try again, or switch off the check and confirm attendance manually.": "Время определения положения истекло. Попробуйте ещё раз или отключите проверку и подтвердите посещение вручную.",
+  "Location is unavailable. Try again or use manual attendance.": "Геолокация недоступна. Попробуйте ещё раз или подтвердите посещение вручную.",
+  "This page blocks geolocation. Open the HTTPS site directly, outside embedded frames.": "Страница блокирует геолокацию. Откройте HTTPS-сайт напрямую, вне встроенных окон.",
+  "Choose an attendance radius from 50 to 5000 meters.": "Укажите радиус проверки от 50 до 5000 метров.",
+  "Requesting your location… Allow the browser prompt.": "Определяем положение… Разрешите запрос браузера.",
+  "The device returned an invalid location. Try again.": "Устройство вернуло некорректное положение. Попробуйте ещё раз.",
+  "Your location is less precise than the radius. Increase the radius or try another device.": "Погрешность положения больше радиуса. Увеличьте радиус или попробуйте другое устройство.",
+  "Location ready. Accuracy: ±": "Положение определено. Погрешность: ±",
+  " m. Radius: ": " м. Радиус: ",
+  " m.": " м.",
+  "Radius changed. Check your location before opening the lobby.": "Радиус изменён. Проверьте положение перед открытием лобби."
 }

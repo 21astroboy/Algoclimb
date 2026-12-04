@@ -31,6 +31,7 @@
     const body = await r.json();
     if (!r.ok) throw new Error(body.detail || 'Attendance check unavailable');
     status.textContent = labels[body.status] || body.status;
+    return body;
   }
   button.onclick = async () => {
     if (pending || !participant) return;
@@ -57,12 +58,21 @@
         });
       }
     } catch (e) {
-      status.textContent =
-        'Unable to verify location. You can continue the quiz and ask the teacher.';
+      const reason =
+        e.code === 1
+          ? 'Location permission denied. Allow it in your browser and device settings, or ask the teacher.'
+          : e.code === 2
+            ? 'The device could not determine your location. Check Location Services or ask the teacher.'
+            : e.code === 3
+              ? 'Location request timed out. Try again or ask the teacher.'
+              : 'Unable to verify location. Ask the teacher for manual review.';
+      status.textContent = reason + ' You can continue the quiz.';
       try {
-        await send({ unavailable: true });
+        const result = await send({ unavailable: true });
+        status.textContent =
+          reason + ' ' + (labels[result.status] || '') + ' You can continue the quiz.';
       } catch (_) {
-        /* Independent of the game socket. */
+        status.textContent = reason + ' You can continue the quiz.';
       }
     } finally {
       pending = false;

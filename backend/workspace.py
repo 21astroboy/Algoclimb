@@ -114,6 +114,20 @@ def geo_status(d, radius, uncertainty):
     return "in_zone" if d + uncertainty < radius else "outside"
 
 
+def location_settings(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise HTTPException(400, "Provide a location object or null.")
+    lat, lon, accuracy = coordinates(value)
+    radius = value.get("radius")
+    if type(radius) not in (int, float) or not math.isfinite(radius) or not 50 <= radius <= 5000:
+        raise HTTPException(400, "Radius must be 50–5000 meters.")
+    if accuracy > radius:
+        raise HTTPException(400, "Teacher location is too imprecise. Retry or use a larger radius.")
+    return {"latitude": lat, "longitude": lon, "accuracy": accuracy, "radius": radius}
+
+
 def register(app, rooms, new_room, teacher_key):
     def room_for(u, room_id):
         g = rooms.get(room_id)
@@ -397,6 +411,7 @@ def register(app, rooms, new_room, teacher_key):
                     400,
                     "Time limits must be whole seconds from 5 to 3600 for known question types.",
                 )
+            geo = location_settings(body.get("geo"))
             title = text(body, "title")
             ids = body.get("taskIds", [])
             permitted_tasks = ac.catalog_tasks(u)
@@ -440,25 +455,8 @@ def register(app, rooms, new_room, teacher_key):
             g.session["reveal"] = body.get("reveal", "after")
             if g.session["reveal"] not in ("after", "immediate", "teacher"):
                 raise HTTPException(400, "Invalid answer reveal setting.")
-            if body.get("geo"):
-                lat, lon, accuracy = coordinates(body["geo"])
-                radius = body["geo"].get("radius")
-                if (
-                    type(radius) not in (int, float)
-                    or not math.isfinite(radius)
-                    or not 50 <= radius <= 5000
-                ):
-                    raise HTTPException(400, "Radius must be 50–5000 meters.")
-                if accuracy > radius:
-                    raise HTTPException(
-                        400, "Teacher location is too imprecise. Retry or use a larger radius."
-                    )
-                g.session["geo"] = {
-                    "latitude": lat,
-                    "longitude": lon,
-                    "accuracy": accuracy,
-                    "radius": radius,
-                }
+            if geo is not None:
+                g.session["geo"] = geo
             else:
                 g.session.pop("geo", None)
             g.session["timeLimits"] = limits.copy()

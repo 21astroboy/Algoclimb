@@ -256,3 +256,7 @@ For a particular report, choose **Report → Share report**, enter the teacher e
 (16 multiple choice, 4 fill blanks). The preview is a valid one-question array from that same file; the download contains all 20.
 For `choice`, `answer` is a zero-based index. Choose DB, a title and one-session/permanent mode before importing the downloaded file.
 Previewing or downloading never imports automatically. See the [JSON](../frontend/examples/db-basics.ru.json) and [teacher answer notes](examples/db-basics.ru.md).
+
+## Location attendance: setup and Safari troubleshooting
+
+See the [complete location attendance guide](attendance.md) for the enable/check/save workflow, Safari permissions, uncertainty statuses, manual decisions, export behavior and stored data. The preparation action row no longer overlays the checkbox; **Check my location** reports accuracy and actionable failures before opening the lobby.

@@ -92,7 +92,7 @@ jobs:
       - name: Install demo and browser dependencies
         run: |
           pip install -r requirements.txt
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium webkit
 
       - name: Large-class layout (72 participants)
         run: |
@@ -125,6 +125,11 @@ jobs:
 
       - name: Downloadable question bank and import example
         run: node tools/check_import_examples.cjs
+
+      - name: Geolocation controls and fallback (Chromium and WebKit)
+        run: |
+          node tools/check_geolocation.cjs
+          BROWSER_ENGINE=webkit node tools/check_geolocation.cjs
 
       - name: Optional session timing form
         run: node tools/check_session_timing.cjs

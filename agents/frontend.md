@@ -103,3 +103,7 @@ separators/control characters while retaining Cyrillic. Never translate or disca
 ## Public import examples
 
 `frontend/examples/db-basics.ru.json` is an intentionally public 20-question teaching sample with answer keys, not a private bank. The upload dialog links to that file and asynchronously renders its first question as a JSON-format preview. Keep the preview derived from the download, preserve question text across EN/RU switches, and never import merely because the preview/download is opened. Preview failure must leave manual upload working. Browser coverage is `tools/check_import_examples.cjs`; bank validation and executable SQL examples are checked in `backend/test_import_bank.py`.
+
+## Location setup layout invariant
+
+The session dialog uses `.setup-scroll` plus a separate `.setup-actions` row; do not restore an overlapping sticky footer. A native checkbox hit must work without Playwright auto-scroll retries. Teacher coordinates are cached only in the open form for 60 seconds; explicit Check my location and lobby saving share validation. Browser denial/unavailable/timeout are distinct errors. Student fallback must preserve the reason and never block the game socket. See `tools/check_geolocation.cjs` for Chromium/WebKit coverage and `docs/attendance.md` for precise semantics.

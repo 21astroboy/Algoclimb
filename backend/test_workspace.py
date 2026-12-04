@@ -1,6 +1,7 @@
 """Account isolation, one-use recovery and location attendance regressions."""
 
 import asyncio
+import copy
 import secrets
 import time
 import unittest
@@ -438,6 +439,97 @@ class WorkspaceTests(unittest.TestCase):
             c.post(url, json={"title": "Defaults", "taskIds": ["demo_stack"]}).status_code, 200
         )
         self.assertEqual(g.time_limit_for(task), 17000)
+
+    def test_location_settings_fail_without_mutating_the_room(self):
+        c, _u, _ = self.teacher(["algorithms"])
+        rid = c.post("/api/workspace/rooms", json={}).json()["id"]
+        g = main.rooms[rid]
+        baseline = copy.deepcopy(g.session)
+        valid = {"latitude": 55, "longitude": 37, "accuracy": 10, "radius": 200}
+        invalid = [
+            True,
+            [],
+            "location",
+            {},
+            {**valid, "radius": 49},
+            {**valid, "radius": 5001},
+            {**valid, "accuracy": 300},
+            {**valid, "latitude": 95},
+            {**valid, "radius": True},
+        ]
+        for geo in invalid:
+            with self.subTest(geo=geo):
+                result = c.post(
+                    f"/api/workspace/rooms/{rid}/settings",
+                    json={
+                        "title": "Invalid must not save",
+                        "stream": 8,
+                        "taskIds": ["demo_stack"],
+                        "geo": geo,
+                    },
+                )
+                self.assertEqual(result.status_code, 400, result.text)
+                self.assertEqual(g.session, baseline)
+        self.assertEqual(
+            c.post(
+                f"/api/workspace/rooms/{rid}/settings",
+                json={
+                    "title": "Good",
+                    "taskIds": ["demo_stack"],
+                    "geo": valid,
+                },
+            ).status_code,
+            200,
+        )
+        self.assertEqual(c.get(f"/api/attendance/{rid}").json(), {"enabled": True})
+
+    def test_location_attendance_uncertainty_unavailable_and_manual_decision(self):
+        c, _u, _ = self.teacher(["algorithms"])
+        rid = c.post("/api/workspace/rooms", json={}).json()["id"]
+        self.assertEqual(
+            c.post(
+                f"/api/workspace/rooms/{rid}/settings",
+                json={
+                    "title": "Geo",
+                    "taskIds": ["demo_stack"],
+                    "geo": {"latitude": 55, "longitude": 37, "accuracy": 20, "radius": 200},
+                },
+            ).status_code,
+            200,
+        )
+        main.rooms[rid].by_nick["Student"] = {"nick": "Student", "resume": "test-secret"}
+        point = {
+            "nick": "Student",
+            "resume": "test-secret",
+            "latitude": 55,
+            "longitude": 37,
+            "accuracy": 10,
+            "timestamp": time.time() * 1000,
+        }
+
+        def submit(**changes):
+            db._exec("UPDATE attendance_checks SET at=0 WHERE room=?", (rid,))
+            return c.post(f"/api/attendance/{rid}", json={**point, **changes})
+
+        self.assertEqual(submit().json()["status"], "in_zone")
+        self.assertEqual(submit(latitude=55 + 200 / 111195).json()["status"], "needs_review")
+        self.assertEqual(submit(latitude=55.01).json()["status"], "outside")
+        self.assertEqual(submit(unavailable=True).json()["status"], "needs_review")
+        self.assertEqual(submit(timestamp=(time.time() - 180) * 1000).status_code, 400)
+        self.assertEqual(
+            c.post(
+                f"/api/workspace/rooms/{rid}/attendance",
+                json={
+                    "nick": "Student",
+                    "status": "confirmed",
+                },
+            ).status_code,
+            200,
+        )
+        self.assertEqual(submit(unavailable=True).json()["status"], "confirmed")
+        stored = db._all("SELECT * FROM attendance_checks WHERE room=?", (rid,))[0]
+        self.assertNotIn("latitude", stored)
+        self.assertNotIn("longitude", stored)
 
     def test_room_isolation_geo_accuracy_and_manual_override(self):
         c, _u, _ = self.teacher(["algorithms"])

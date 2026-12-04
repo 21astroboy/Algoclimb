@@ -1077,18 +1077,50 @@ button.active:not(:disabled):active {
   }
 }
 
+/* Separate scroll area and action row: no overlay above the attendance checkbox. */
+.modal.session-setup {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+}
+.setup-scroll {
+  overflow: auto;
+  min-height: 0;
+  padding: 28px;
+  overscroll-behavior: contain;
+}
 .session-setup .setup-actions {
-  position: sticky;
-  bottom: -28px;
+  position: static;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 16px 28px 20px;
   background: #fff;
-  padding: 16px 0 28px;
-  box-shadow: 0 -10px 18px #ffffffed;
-  z-index: 1;
+}
+.session-setup .checkrow {
+  min-height: 44px;
+  cursor: pointer;
+}
+.checkrow input[type='checkbox'] {
+  appearance: auto;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  padding: 0;
+  flex-shrink: 0;
+  accent-color: #b68a00;
 }
 @media (max-width: 600px) {
+  .modal.session-setup {
+    padding: 0;
+  }
+  .setup-scroll {
+    padding: 20px;
+  }
   .session-setup .setup-actions {
-    bottom: -20px;
-    padding-bottom: 20px;
+    padding: 14px 20px 20px;
   }
 }
 

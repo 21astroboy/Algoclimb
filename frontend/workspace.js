@@ -132,6 +132,15 @@ function modal(title, html, className = '') {
   $('app').inert = true;
   $('overlay').innerHTML =
     ui`<div class="modalback"><section role="dialog" aria-modal="true" aria-label="${esc(title)}" class="modal ${className}">${button(tx('← Back / Close'), closeModal)}<div class="space"></div><h2>${esc(title)}</h2>${html}</section></div>`;
+  const dialog = $('overlay').querySelector('.session-setup');
+  if (dialog) {
+    // Keep controls in a separate row: a sticky footer used to cover the last checkbox in Safari.
+    const actions = dialog.querySelector('.setup-actions');
+    const scroll = document.createElement('div');
+    scroll.className = 'setup-scroll';
+    for (const child of [...dialog.childNodes]) if (child !== actions) scroll.append(child);
+    dialog.insertBefore(scroll, actions);
+  }
   $('overlay').querySelector('button')?.focus({ preventScroll: true });
 }
 function closeModal() {
@@ -629,6 +638,41 @@ async function createRoom() {
   const r = await api('/rooms', {});
   return r.id;
 }
+function locationFailure(error) {
+  if (error?.code === 1)
+    return tx(
+      'Location permission was denied. In Safari, allow Location for this website and enable Location Services in device settings. You can also switch off this check and confirm attendance manually.'
+    );
+  if (error?.code === 2)
+    return tx(
+      'The device could not determine your location. Check Location Services or try another device. Manual attendance is still available.'
+    );
+  if (error?.code === 3)
+    return tx(
+      'Location request timed out. Try again, or switch off the check and confirm attendance manually.'
+    );
+  return error?.message || tx('Location is unavailable. Try again or use manual attendance.');
+}
+function browserLocation() {
+  if (!window.isSecureContext || !navigator.geolocation)
+    return Promise.reject(new Error(tx('Location requires HTTPS and browser permission.')));
+  if (
+    document.permissionsPolicy?.allowsFeature('geolocation') === false ||
+    document.featurePolicy?.allowsFeature('geolocation') === false
+  )
+    return Promise.reject(
+      new Error(
+        tx('This page blocks geolocation. Open the HTTPS site directly, outside embedded frames.')
+      )
+    );
+  return new Promise((resolve, reject) =>
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: true,
+      timeout: 15000,
+      maximumAge: 0,
+    })
+  );
+}
 async function configure(selection) {
   const timeTypes = [
     ['choice', tx('Multiple choice')],
@@ -677,6 +721,58 @@ async function configure(selection) {
               )}</div>`
             : ''
         }<span>${esc(tx('Your library stays unchanged'))}</span>`;
+  let reading;
+  const radiusValue = () => {
+    const radius = Number($('geoRadius').value);
+    if (!Number.isFinite(radius) || radius < 50 || radius > 5000)
+      throw new Error(tx('Choose an attendance radius from 50 to 5000 meters.'));
+    return radius;
+  };
+  const checkLocation = async () => {
+    const status = $('geoStatus');
+    const error = $('formError');
+    if (error) {
+      error.hidden = true;
+      error.textContent = '';
+    }
+    try {
+      radiusValue();
+      status.className = 'muted';
+      status.textContent = tx('Requesting your location… Allow the browser prompt.');
+      const position = await browserLocation();
+      if (!status.isConnected) return;
+      const { latitude, longitude, accuracy } = position.coords;
+      if (
+        ![latitude, longitude, accuracy].every(Number.isFinite) ||
+        accuracy < 0 ||
+        accuracy > 100000 ||
+        Math.abs(latitude) > 90 ||
+        Math.abs(longitude) > 180
+      )
+        throw new Error(tx('The device returned an invalid location. Try again.'));
+      const radius = radiusValue();
+      reading = { latitude, longitude, accuracy, at: Date.now() };
+      if (accuracy > radius)
+        throw new Error(
+          tx(
+            'Your location is less precise than the radius. Increase the radius or try another device.'
+          )
+        );
+      status.textContent =
+        tx('Location ready. Accuracy: ±') +
+        Math.ceil(accuracy) +
+        tx(' m. Radius: ') +
+        radius +
+        tx(' m.');
+      return { latitude, longitude, accuracy, radius };
+    } catch (error) {
+      if (status.isConnected) {
+        status.className = 'error';
+        status.textContent = locationFailure(error);
+      }
+      throw new Error(locationFailure(error));
+    }
+  };
   const configuredGeo =
     state?.session?.status === 'lobby' && state.session.attendanceSettings?.enabled
       ? state.session.attendanceSettings
@@ -692,7 +788,7 @@ async function configure(selection) {
         ['teacher', tx('Teacher only')],
       ],
       state?.session?.status === 'lobby' ? state.session.reveal || 'after' : 'after'
-    )}</section><details class="setup-section"><summary>2 · Time per question type (optional)</summary><p class="muted">Seconds per question, from 5 to 3600. Leave blank to keep the question’s own time limit or the platform default. A value here overrides it for this session only.</p><div class="setup-grid">${timeTypes.map(([type, label]) => uh('<div>') + input('time-' + type, label + tx(' · seconds'), savedLimits[type] ?? '', 'number').replace(' required>', ' min="5" max="3600" step="1" placeholder="Default">') + uh('</div>')).join('')}</div></details><section class="setup-section"><h3>3 · Attendance (optional)</h3><label class="checkrow"><input type="checkbox" id="geoEnabled"> Check attendance by location</label><div id="geoOptions" hidden>${input('geoRadius', tx('Attendance radius (meters)'), configuredGeo?.radius || '200', 'number')}<p class="muted">Requires location permission. Uncertain results can be reviewed manually; quiz scores are preserved separately.</p></div></section><div class="setup-actions">${formError()}<p class="muted">You can review these settings before starting.</p>${button(
+    )}</section><details class="setup-section"><summary>2 · Time per question type (optional)</summary><p class="muted">Seconds per question, from 5 to 3600. Leave blank to keep the question’s own time limit or the platform default. A value here overrides it for this session only.</p><div class="setup-grid">${timeTypes.map(([type, label]) => uh('<div>') + input('time-' + type, label + tx(' · seconds'), savedLimits[type] ?? '', 'number').replace(' required>', ' min="5" max="3600" step="1" placeholder="Default">') + uh('</div>')).join('')}</div></details><section class="setup-section"><h3>3 · Attendance (optional)</h3><label class="checkrow" for="geoEnabled"><input type="checkbox" id="geoEnabled" aria-describedby="geoHelp"> Check attendance by location</label><p class="muted" id="geoHelp">Optional. Your browser determines the class center; students are checked against the selected radius. You can always confirm attendance manually.</p><div id="geoOptions" hidden>${input('geoRadius', tx('Attendance radius (meters)'), configuredGeo?.radius || '200', 'number').replace(' required>', ' min="50" max="5000" step="1">')}<p class="muted">Check your position while you are in the classroom. Allow location access in Safari and in your device settings.</p>${button(tx('Check my location'), () => formTask(checkLocation))}<p id="geoStatus" class="muted" role="status" aria-live="polite">Location will be requested when you check it or open the lobby.</p></div></section><div class="setup-actions">${formError()}<p class="muted">You can review these settings before starting.</p>${button(
       tx('Open lobby'),
       () =>
         formTask(async () => {
@@ -726,20 +822,21 @@ async function configure(selection) {
             timeLimits[type] = seconds;
           }
           if ($('geoEnabled').checked) {
-            if (!isSecureContext || !navigator.geolocation)
-              throw new Error(tx('Location requires HTTPS and browser permission.'));
-            const p = await new Promise((ok, no) =>
-              navigator.geolocation.getCurrentPosition(ok, no, {
-                enableHighAccuracy: true,
-                timeout: 15000,
-                maximumAge: 0,
-              })
-            );
+            radiusValue();
+            if (!reading || Date.now() - reading.at > 60000) await checkLocation();
+            if (!$('geoEnabled')?.checked) return;
+            const radius = radiusValue();
+            if (!reading || reading.accuracy > radius)
+              throw new Error(
+                tx(
+                  'Your location is less precise than the radius. Increase the radius or try another device.'
+                )
+              );
             geo = {
-              latitude: p.coords.latitude,
-              longitude: p.coords.longitude,
-              accuracy: p.coords.accuracy,
-              radius: Number($('geoRadius').value),
+              latitude: reading.latitude,
+              longitude: reading.longitude,
+              accuracy: reading.accuracy,
+              radius,
             };
           } else geo = null;
           const title = $('sessionTitle').value;
@@ -772,10 +869,19 @@ async function configure(selection) {
     )}</div>`,
     'session-setup'
   );
+  $('geoRadius').addEventListener('input', () => {
+    $('geoStatus').textContent = tx(
+      'Radius changed. Check your location before opening the lobby.'
+    );
+  });
   $('geoEnabled').checked = Boolean(configuredGeo);
   $('geoOptions').hidden = !configuredGeo;
   $('geoEnabled').addEventListener('change', () => {
     $('geoOptions').hidden = !$('geoEnabled').checked;
+    if (!$('geoEnabled').checked) {
+      reading = null;
+      $('formError').hidden = true;
+    }
   });
 }
 async function upload() {
