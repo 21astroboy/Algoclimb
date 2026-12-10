@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 import accounts as ac
 import catalog
 import db
+import task_editor
 from developer_api import read_json as _read_json
 from developer_api import session_info
 from import_bank import validate_tasks
@@ -317,6 +318,13 @@ def register(app, rooms, new_room, teacher_key):
     async def get_catalog(request: Request):
         u = ac.current(request)
         tasks = await asyncio.to_thread(ac.catalog_tasks, u)
+        editable = {
+            row["id"]
+            for row in db._all(
+                "SELECT id FROM teacher_sets WHERE owner_id=? AND visibility='personal'",
+                (u["id"],),
+            )
+        }
         return {
             "sections": {s: catalog.SECTIONS[s] for s in ac.sections(u)},
             "tasks": [
@@ -330,6 +338,8 @@ def register(app, rooms, new_room, teacher_key):
                     "set": catalog.set_for(t),
                     "setName": t.get("setName")
                     or catalog.set_label(catalog.set_for(t), catalog.section_for(t)),
+                    "version": t.get("version", 1),
+                    "editable": catalog.set_for(t) in editable,
                 }
                 for t in tasks
             ],
@@ -348,7 +358,7 @@ def register(app, rooms, new_room, teacher_key):
             raise HTTPException(400, "Choose once or permanent.")
         set_id = "personal-" + secrets.token_hex(12)
         for i, t in enumerate(tasks):
-            t.update(id=f"{set_id}-{i}", section=section, block=set_id, setName=title)
+            t.update(id=f"{set_id}-{i}", section=section, block=set_id, setName=title, version=1)
         if body["mode"] == "permanent":
             db._exec(
                 "INSERT INTO teacher_sets(id,owner_id,section,title,tasks) VALUES(?,?,?,?,?)",
@@ -361,6 +371,285 @@ def register(app, rooms, new_room, teacher_key):
         g.pending_imports[key] = {"tasks": tasks, "title": title, "created": time.time()}
         g.save_snapshot()
         return {"room": g.room_id, "import_id": key, "count": len(tasks)}
+
+    # ---------- personal question editor ----------
+    def revision_of(rows, set_id):
+        """Latest recorded revision; imported sets that were never edited are revision 1."""
+        found = rows.execute(
+            "SELECT COALESCE(MAX(revision), 1) FROM teacher_set_versions WHERE set_id=?",
+            (set_id,),
+        ).fetchone()
+        return found[0]
+
+    def set_summary(row, revision):
+        tasks = json.loads(row["tasks"])
+        return {
+            "id": row["id"],
+            "title": row["title"],
+            "section": row["section"],
+            "visibility": row["visibility"],
+            "revision": revision,
+            "active": sum(1 for t in tasks if not t.get("archived")),
+            "archived": sum(1 for t in tasks if t.get("archived")),
+        }
+
+    def editable_set(conn, u, set_id):
+        """Lock-held lookup. Only the owner's personal draft may be changed by the editor."""
+        row = conn.execute("SELECT * FROM teacher_sets WHERE id=?", (set_id,)).fetchone()
+        if not row or (row["owner_id"] != u["id"] and row["visibility"] != "shared"):
+            raise HTTPException(404, "Question set not found.")
+        if row["owner_id"] != u["id"] or row["visibility"] != "personal":
+            raise HTTPException(
+                403, "Shared sets cannot be edited. Duplicate the set to make a personal draft."
+            )
+        if row["section"] not in ac.sections(u):
+            raise HTTPException(403, "Subject access required.")
+        pending = conn.execute(
+            "SELECT 1 FROM teacher_requests WHERE kind='publish' AND title=? AND owner_id=?"
+            " AND status='pending'",
+            (set_id, u["id"]),
+        ).fetchone()
+        if pending:
+            raise HTTPException(
+                409, "A publication request for this set is pending. Wait for the decision."
+            )
+        return row
+
+    def save_set(conn, u, row, tasks):
+        if len(tasks) > task_editor.MAX_TASKS_PER_SET:
+            raise HTTPException(400, "A set can contain at most 500 questions.")
+        current = revision_of(conn, row["id"])
+        revision = current + 1
+        now = int(time.time())
+        payload = json.dumps(tasks, ensure_ascii=False)
+        conn.execute(
+            "INSERT OR IGNORE INTO teacher_set_versions(set_id,revision,tasks,author,at)"
+            " VALUES(?,?,?,?,?)",
+            (row["id"], current, row["tasks"], u["id"], now),
+        )
+        conn.execute(
+            "INSERT INTO teacher_set_versions(set_id,revision,tasks,author,at) VALUES(?,?,?,?,?)",
+            (row["id"], revision, payload, u["id"], now),
+        )
+        changed = conn.execute(
+            "UPDATE teacher_sets SET tasks=? WHERE id=? AND tasks=?"
+            " AND owner_id=? AND visibility='personal'",
+            (payload, row["id"], row["tasks"], u["id"]),
+        ).rowcount
+        if changed != 1:
+            raise HTTPException(409, "The set was changed elsewhere. Reload it and try again.")
+        return revision
+
+    def checked(raw, stored=None):
+        try:
+            return task_editor.check(task_editor.clean(raw, stored))
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    def base_version(body):
+        value = body.get("base_version")
+        if type(value) is not int or value < 1:
+            raise HTTPException(400, "Provide base_version from the loaded question.")
+        return value
+
+    @app.post("/api/workspace/tasks/check")
+    async def check_task(request: Request):
+        ac.current(request)
+        body = await read_json(request)
+        try:
+            return await asyncio.to_thread(task_editor.preview, task_editor.clean(body.get("task")))
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/workspace/sets")
+    async def list_sets(request: Request):
+        u = ac.current(request)
+        rows = db._all(
+            "SELECT * FROM teacher_sets WHERE owner_id=? OR visibility='shared' ORDER BY title,id",
+            (u["id"],),
+        )
+        sections = ac.sections(u)
+        latest = {
+            r["set_id"]: r["revision"]
+            for r in db._all(
+                "SELECT set_id, MAX(revision) AS revision FROM teacher_set_versions GROUP BY set_id"
+            )
+        }
+        return [
+            {
+                **set_summary(r, latest.get(r["id"], 1)),
+                "editable": r["owner_id"] == u["id"] and r["visibility"] == "personal",
+            }
+            for r in rows
+            if r["section"] in sections
+        ]
+
+    @app.post("/api/workspace/sets")
+    async def create_set(request: Request):
+        ac.current(request)
+        body = await read_json(request)
+        u = ac.current(request)
+        title = text(body, "title")
+        section = body.get("section")
+        if section not in ac.sections(u):
+            raise HTTPException(403, "Subject access required.")
+        set_id = "personal-" + secrets.token_hex(12)
+        with db._lock, db._conn:
+            owned = db._conn.execute(
+                "SELECT COUNT(*) FROM teacher_sets WHERE owner_id=?", (u["id"],)
+            ).fetchone()[0]
+            if owned >= 100:
+                raise HTTPException(400, "You can keep at most 100 personal sets.")
+            db._conn.execute(
+                "INSERT INTO teacher_sets(id,owner_id,section,title,tasks) VALUES(?,?,?,?,'[]')",
+                (set_id, u["id"], section, title),
+            )
+        ac.audit(u["id"], "set_created", set_id)
+        return {"set_id": set_id}
+
+    @app.get("/api/workspace/sets/{set_id}")
+    async def get_set(set_id: str, request: Request):
+        u = ac.current(request)
+        rows = db._all("SELECT * FROM teacher_sets WHERE id=? AND owner_id=?", (set_id, u["id"]))
+        if not rows or rows[0]["section"] not in ac.sections(u):
+            raise HTTPException(404, "Question set not found.")
+        row = rows[0]
+        pending = db._all(
+            "SELECT 1 FROM teacher_requests WHERE kind='publish' AND title=? AND owner_id=?"
+            " AND status='pending'",
+            (set_id, u["id"]),
+        )
+        return {
+            **set_summary(
+                row,
+                db._all(
+                    "SELECT COALESCE(MAX(revision), 1) AS r FROM teacher_set_versions WHERE set_id=?",
+                    (set_id,),
+                )[0]["r"],
+            ),
+            "editable": row["visibility"] == "personal" and not pending,
+            "publishPending": bool(pending),
+            "tasks": json.loads(row["tasks"]),
+        }
+
+    @app.post("/api/workspace/sets/{set_id}/duplicate")
+    async def duplicate_set(set_id: str, request: Request):
+        ac.current(request)
+        body = await read_json(request)
+        u = ac.current(request)
+        new_id = "personal-" + secrets.token_hex(12)
+        with db._lock, db._conn:
+            row = db._conn.execute("SELECT * FROM teacher_sets WHERE id=?", (set_id,)).fetchone()
+            if not row or (row["owner_id"] != u["id"] and row["visibility"] != "shared"):
+                raise HTTPException(404, "Question set not found.")
+            if row["section"] not in ac.sections(u):
+                raise HTTPException(403, "Subject access required.")
+            title = text(body, "title") if "title" in body else "Copy of " + row["title"]
+            tasks = [t for t in json.loads(row["tasks"]) if not t.get("archived")]
+            copies = []
+            for i, t in enumerate(tasks):
+                copies.append(
+                    {
+                        **t,
+                        "id": f"{new_id}-{i}",
+                        "block": new_id,
+                        "setName": title[:160],
+                        "version": 1,
+                    }
+                )
+            db._conn.execute(
+                "INSERT INTO teacher_sets(id,owner_id,section,title,tasks) VALUES(?,?,?,?,?)",
+                (
+                    new_id,
+                    u["id"],
+                    row["section"],
+                    title[:160],
+                    json.dumps(copies, ensure_ascii=False),
+                ),
+            )
+        ac.audit(u["id"], "set_duplicated", new_id)
+        return {"set_id": new_id, "count": len(copies)}
+
+    @app.post("/api/workspace/sets/{set_id}/tasks")
+    async def add_task(set_id: str, request: Request):
+        ac.current(request)
+        body = await read_json(request)
+        u = ac.current(request)
+        task = checked(body.get("task"))
+        with db._lock, db._conn:
+            row = editable_set(db._conn, u, set_id)
+            task.update(
+                id=f"{set_id}-{secrets.token_hex(4)}",
+                section=row["section"],
+                block=set_id,
+                setName=row["title"],
+                version=1,
+            )
+            tasks = [*json.loads(row["tasks"]), task]
+            revision = save_set(db._conn, u, row, tasks)
+        ac.audit(u["id"], "task_created", task["id"])
+        return {"task": task, "revision": revision}
+
+    @app.post("/api/workspace/sets/{set_id}/tasks/{task_id}")
+    async def edit_task(set_id: str, task_id: str, request: Request):
+        ac.current(request)
+        body = await read_json(request)
+        u = ac.current(request)
+        expected = base_version(body)
+        with db._lock, db._conn:
+            row = editable_set(db._conn, u, set_id)
+            tasks = json.loads(row["tasks"])
+            index = next((i for i, t in enumerate(tasks) if t["id"] == task_id), None)
+            if index is None:
+                raise HTTPException(404, "Question not found.")
+            old = tasks[index]
+            if old.get("archived"):
+                raise HTTPException(409, "The question is archived. Restore it before editing.")
+            if old.get("version", 1) != expected:
+                raise HTTPException(
+                    409, "The question was changed elsewhere. Reload it and try again."
+                )
+            task = checked(body.get("task"), old)
+            task.update(
+                id=old["id"],
+                section=row["section"],
+                block=set_id,
+                setName=row["title"],
+                version=expected + 1,
+            )
+            tasks[index] = task
+            revision = save_set(db._conn, u, row, tasks)
+        ac.audit(u["id"], "task_edited", task_id)
+        return {"task": task, "revision": revision}
+
+    @app.post("/api/workspace/sets/{set_id}/tasks/{task_id}/archive")
+    async def archive_task(set_id: str, task_id: str, request: Request):
+        ac.current(request)
+        body = await read_json(request)
+        u = ac.current(request)
+        expected = base_version(body)
+        archived = body.get("archived", True)
+        if type(archived) is not bool:
+            raise HTTPException(400, "archived must be true or false.")
+        with db._lock, db._conn:
+            row = editable_set(db._conn, u, set_id)
+            tasks = json.loads(row["tasks"])
+            index = next((i for i, t in enumerate(tasks) if t["id"] == task_id), None)
+            if index is None:
+                raise HTTPException(404, "Question not found.")
+            old = tasks[index]
+            if old.get("version", 1) != expected:
+                raise HTTPException(
+                    409, "The question was changed elsewhere. Reload it and try again."
+                )
+            task = {k: v for k, v in old.items() if k != "archived"}
+            task["version"] = expected + 1
+            if archived:
+                task["archived"] = True
+            tasks[index] = task
+            revision = save_set(db._conn, u, row, tasks)
+        ac.audit(u["id"], "task_archived" if archived else "task_restored", task_id)
+        return {"task": task, "revision": revision}
 
     @app.get("/api/workspace/rooms")
     async def get_rooms(request: Request):

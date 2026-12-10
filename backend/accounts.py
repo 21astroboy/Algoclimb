@@ -44,6 +44,10 @@ def init():
           id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, section TEXT NOT NULL,
           title TEXT NOT NULL, tasks TEXT NOT NULL, visibility TEXT NOT NULL DEFAULT 'personal'
         );
+        CREATE TABLE IF NOT EXISTS teacher_set_versions (
+          set_id TEXT NOT NULL, revision INTEGER NOT NULL, tasks TEXT NOT NULL,
+          author TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(set_id,revision)
+        );
         CREATE TABLE IF NOT EXISTS teacher_requests (
           id INTEGER PRIMARY KEY, owner_id TEXT NOT NULL, kind TEXT NOT NULL,
           title TEXT NOT NULL, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
@@ -174,7 +178,9 @@ def personal_tasks(u):
     result = []
     for row in rows:
         if row["section"] in sections(u):
-            result.extend(json.loads(row["tasks"]))
+            for task in json.loads(row["tasks"]):
+                if not task.get("archived"):
+                    result.append({**task, "version": task.get("version", 1)})
     return result
 
 
@@ -184,7 +190,9 @@ def catalog_tasks(u):
 
 def bank_signature(u, tasks=None):
     """Отпечаток состава разрешённого банка: меняется при любой смене прав или наборов."""
-    ids = sorted(str(t["id"]) for t in (catalog_tasks(u) if tasks is None else tasks))
+    ids = sorted(
+        f"{t['id']}@{t.get('version', 1)}" for t in (catalog_tasks(u) if tasks is None else tasks)
+    )
     return hashlib.sha256("\n".join(ids).encode()).hexdigest()[:24]
 
 
