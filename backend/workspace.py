@@ -358,6 +358,7 @@ def register(app, rooms, new_room, teacher_key):
             raise HTTPException(400, "Choose once or permanent.")
         set_id = "personal-" + secrets.token_hex(12)
         for i, t in enumerate(tasks):
+            t.pop("archived", None)
             t.update(id=f"{set_id}-{i}", section=section, block=set_id, setName=title, version=1)
         if body["mode"] == "permanent":
             db._exec(

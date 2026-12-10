@@ -32,6 +32,18 @@ Preview leaves the selection intact. Add or Replace checks each sampled ID again
 
 ![Workspace analytics](images/en/workspace-analytics.png)
 
+## Personal question editor and versions
+
+**Question library → My personal sets** lets you create an empty personal set and maintain its questions without assembling JSON: **Add question**, **Edit**, **Archive** / **Restore**. The form has type-specific fields: options plus the correct option number (choice); vertices and edges, or a property with an example graph (graph); vertices, edges, start vertex and BFS/DFS (order); array, algorithm and step count (sort); text with `___` plus answers, alternatives and dropdown options (blank). Edges are typed as `A B` or `A B 3`, one per line.
+
+**Check & preview** calls `POST /api/workspace/tasks/check`. The server applies the importer's validator (`import_bank.validate_task`), builds the student view with the same `bank.public_task`, shows the teacher answer, and runs the reference answer through `bank.run_check`, the function that grades students. If the answer key is not accepted (for example, the example graph does not have the property) saving is rejected with an explanatory error. A property graph must include an example. The preview is drawn only from the server response, so all five formats are interpreted identically. The key check is not added to `/import`, so existing files keep working.
+
+Each save creates a new question version (`version`; imported questions are version 1). The question ID is stable, so a new session picks up the latest version. Every set revision is appended to `teacher_set_versions`. A held session's snapshot stores `version` and the question with its answer as of the start, so the earlier report keeps showing v1 while a new session uses v2. Archiving also creates a version: the question leaves the catalog for new sessions but remains in the set, reports and editor, and can be restored. A lobby whose selection contains an archived question is rejected at Start as unavailable; the "whole bank" confirmation is compared by `id@version`.
+
+Edits and archiving carry the loaded question's `base_version`. If it was changed in another tab or request the server answers 409 and the workspace reloads the set, so the latest version is never silently overwritten.
+
+The editor changes only the owner's personal draft. For everyone else (including the administrator) another teacher's draft is a 404; a shared set is read-only (403) and can be copied with **Duplicate as personal draft**. Publication is still the **publish** request approved by an administrator: while it is pending the set is locked (409); once approved it is shared and not editable. Answer keys are returned only by `GET /api/workspace/sets/{id}` to the owner; `/catalog` carries only `version` and `editable`. The set's subject and the user's access to it are rechecked on every write.
+
 ## Live rooms and analytics
 
 Finished live rooms expire after 24 hours to release memory; saved reports and attendance remain in SQLite.
