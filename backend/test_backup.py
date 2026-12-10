@@ -570,16 +570,39 @@ class RestoreDrillTests(BackupTestCase):
         self.assertEqual(tree(self.runtime), production)
         self.assertFalse((self.runtime / "drill").exists())
 
+    def drill(self, cfg, seconds):
+        """Run a real drill whose measured duration is exactly ``seconds``.
+
+        The drill itself takes about half a second here, so comparing its real
+        duration with a tiny RTO depends on the machine. Only the stopwatch is
+        replaced; the start-up deadline keeps using the real clock.
+        """
+        with (
+            self.quiet(),
+            mock.patch.object(backup, "_drill_clock", side_effect=[1000.0, 1000.0 + seconds]),
+        ):
+            return backup.run_verify(cfg)
+
     def test_slow_restore_is_reported_against_rto(self):
-        cfg = self.cfg(rto_minutes=0.01)
+        cfg = self.cfg(rto_minutes=1)
         with self.quiet():
             self.assertTrue(backup.run_backup(cfg))
-            self.assertFalse(backup.run_verify(cfg))
+        self.assertFalse(self.drill(cfg, 61))
         status = backup.load_status(cfg)
+        self.assertEqual(status["lastVerified"]["restoreSeconds"], 61)
         self.assertFalse(status["lastVerified"]["rtoMet"])
-        self.assertTrue(
-            any("RTO target" in problem for problem in backup.evaluate(status, cfg)),
-        )
+        problems = backup.evaluate(status, cfg)
+        self.assertTrue(any("RTO target is 1 min" in problem for problem in problems), problems)
+        self.assertIn("slower than the RTO target", self.out.getvalue())
+
+    def test_restore_within_rto_is_not_reported(self):
+        cfg = self.cfg(rto_minutes=1)
+        with self.quiet():
+            self.assertTrue(backup.run_backup(cfg))
+        self.assertTrue(self.drill(cfg, 60))  # ровно в пределах цели
+        status = backup.load_status(cfg)
+        self.assertTrue(status["lastVerified"]["rtoMet"])
+        self.assertEqual(backup.evaluate(status, cfg), [])
 
 
 if __name__ == "__main__":

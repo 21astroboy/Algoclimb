@@ -798,6 +798,15 @@ def _request(opener, url, body=None, timeout=15):
         ) from None
 
 
+def _drill_clock():
+    """Clock that times a restore drill against the RTO target.
+
+    Kept apart from the start-up deadline below so tests can substitute the
+    measured duration instead of depending on how fast the machine is.
+    """
+    return time.monotonic()
+
+
 def verify_archive(cfg, archive_path, expected_sha256=None):
     """Restore one archive into an isolated directory and exercise the application.
 
@@ -805,7 +814,7 @@ def verify_archive(cfg, archive_path, expected_sha256=None):
     production runtime and is removed afterwards, whatever the outcome.
     """
     archive_path = Path(archive_path)
-    started = time.monotonic()
+    started = _drill_clock()
     if not archive_path.is_file():
         raise BackupError(f"archive not found: {archive_path.name}")
     if expected_sha256 and sha256_file(archive_path) != expected_sha256:
@@ -925,7 +934,7 @@ def verify_archive(cfg, archive_path, expected_sha256=None):
             if not isinstance(answers, list) or len(answers) != busiest[1]:
                 raise BackupError("answers read from the restored report do not match")
             answers_read = len(answers)
-        elapsed = round(time.monotonic() - started, 2)
+        elapsed = round(_drill_clock() - started, 2)
         return {
             "restoreSeconds": elapsed,
             "rtoMet": elapsed <= cfg.rto_minutes * 60,
