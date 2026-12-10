@@ -137,6 +137,9 @@ jobs:
       - name: Workspace climb board layout and interaction
         run: node tools/check_climb_board.cjs
 
+      - name: Live question card states and server timer
+        run: node tools/check_live_question.cjs
+
   # ─────────────────────────────── Docker (сборка образа) ────────────────
   docker:
     name: Docker — build

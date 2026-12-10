@@ -23,7 +23,7 @@
   }
   const controller = new AbortController();
   const loadTimeout = setTimeout(() => controller.abort(), 5000);
-  const ready = fetch('/locales/ru.json?v=geo-20261204', { signal: controller.signal })
+  const ready = fetch('/locales/ru.json?v=live-question-20261210', { signal: controller.signal })
     .then((response) => {
       if (!response.ok) throw new Error('Language pack unavailable');
       return response.json();

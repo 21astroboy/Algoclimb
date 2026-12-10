@@ -461,5 +461,18 @@
   "Location ready. Accuracy: ±": "Положение определено. Погрешность: ±",
   " m. Radius: ": " м. Радиус: ",
   " m.": " м.",
-  "Radius changed. Check your location before opening the lobby.": "Радиус изменён. Проверьте положение перед открытием лобби."
+  "Radius changed. Check your location before opening the lobby.": "Радиус изменён. Проверьте положение перед открытием лобби.",
+  "Question is open": "Вопрос открыт",
+  "Paused": "Пауза",
+  "Waiting for the next question": "Ожидание следующего вопроса",
+  "Session finished": "Занятие завершено",
+  "Reconnecting…": "Переподключение…",
+  "Current question": "Текущий вопрос",
+  "Results are saved. Open the saved report to review answers.": "Результаты сохранены. Откройте сохранённый отчёт, чтобы посмотреть ответы.",
+  "Time left": "Осталось времени",
+  "answered": "ответили",
+  "Nobody has joined yet": "Пока никто не подключился",
+  "Show answer": "Показать ответ",
+  "Hide answer": "Скрыть ответ",
+  "visible only in this control panel": "виден только в этом пульте"
 }

@@ -137,6 +137,14 @@ Students in a room receive the same question simultaneously. A round normally en
 | **Skip question** | End the current question early; confirmation required. |
 | **Finish session** | End the class early and save results; confirmation required. |
 
+### Current question card
+
+Above the climb board, the private control panel shows the question in progress: its number, type, title and full prompt (with the options in the order students see them), the time left and how many participants have answered.
+
+- The timer follows the server deadline, so it stays correct after **+15 seconds**, a pause, a page reload or a lost connection, even if your computer clock is wrong.
+- The card names the current state: **Question is open**, **Paused**, **Waiting for the next question**, **Reconnecting…** or **Session finished**.
+- The correct answer stays hidden until you select **Show answer**. It is hidden again for the next question and while the board is in **Large view**, and it is never sent to student screens.
+
 An invalid answer format can be corrected and resubmitted before the deadline. A valid-format but incorrect answer consumes the attempt. Redelivery of the same answer does not award duplicate points.
 
 ### Class climb
