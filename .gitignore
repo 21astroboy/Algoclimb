@@ -40,3 +40,9 @@ venv/
 !.env.example
 algoclimb.pid
 algoclimb.out
+
+# Claude Code: локальные агенты и их настройки
+.claude/agents/
+.claude/settings.json
+.claude/flow/
+.agents/
