@@ -193,7 +193,7 @@ Open **My sessions → Report**, or choose a report under **Analytics**. A finis
 | Tab | Contents |
 | --- | --- |
 | **Overview** | Participants, overall accuracy, question chart and leading scores; cards/bars lead to details. |
-| **Leaderboard** | Rank, score, correct answers and attendance. **View all answers** opens the student report. |
+| **Leaderboard** | Rank, score, correct answers and attendance. Switch **All participants** / **Eligible for grading** and choose the eligibility rule; **View all answers** opens the student report. |
 | **Students** | Student × question matrix: ✓ correct, ✕ incorrect, — no answer. Names/cells open the individual report. |
 | **Questions** | Type, submissions, accuracy and **Inspect answers** for a question. |
 | **Connections** | Timestamped connection and page-activity events. |
@@ -204,12 +204,14 @@ In **Accuracy by question**, the bar label is the percentage correct among submi
 
 During a session, the round header and **Participants** show tab-leave counts. Saved **Leaderboard**, **Students** and individual student reports show counts, and **Connections** lists timestamped **Tab left** events. An event can be sent when a joined student hides the page while a question is displayed and the connection is open. Switching apps, minimizing the browser or locking a phone can trigger it. Offline exits and lobby or finished screens are excluded. The count measures recorded visibility changes and gives no duration or evidence of intent. Practice sessions have no ordinary saved history, and older reports may lack events.
 
-**Export CSV** includes rank, student, score and attendance status. Choose an export scope.
+For grading, open **Leaderboard** and select **Eligible for grading**. The eligibility rule next to it is either **Manual confirmation only** (default) or **Manual confirmation or confident in-zone**. The list shows a new grading rank beside the unchanged overall rank and score; equal scores keep their overall order. Participants without a check, with `needs review` or `outside` are listed below as not eligible, and the session owner can use **Confirm presence** / **Not present** there: the list is recalculated immediately. A session without a location check admits nobody until you confirm participants manually. See [Location attendance](attendance.md).
 
-- **All participants · CSV**: all final results.
-- **Confirmed / in-zone only · CSV**: manually confirmed or in-zone participants only.
+**Export CSV** first shows who is still awaiting review under the selected rule. Choose an export scope.
 
-The filtered export excludes `needs review` until manually confirmed. The filename includes the session title, group/stream when available, session date, ID and export scope (`all` or `attendance`). For example, `algoclimb_Graphs Stream 2_group-2_2026-11-28_44_all.csv`. Legacy sessions may lack complete question snapshots or answer text; reports only show data actually retained.
+- **All participants · CSV**: all final results with rank, student, score and attendance status.
+- **Eligible for grading · CSV**: only participants admitted by the rule selected on screen, with grading rank, overall rank, score, attendance status and the rule.
+
+The filtered export excludes `needs review` until manually confirmed. The filename includes the session title, group/stream when available, session date, ID and export scope (`all`, `grading-manual` or `grading-manual-or-zone`). For example, `algoclimb_Graphs Stream 2_group-2_2026-11-28_44_all.csv`. Legacy sessions may lack complete question snapshots or answer text; reports only show data actually retained.
 
 **Repeat** selects questions still available in your library and opens preparation for a new room. It does not resume the previous game. Check the selected count and composition before repeating: unavailable questions are omitted. Reupload temporary banks, or choose another set, if the original questions are missing or no longer permitted.
 

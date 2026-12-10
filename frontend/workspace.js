@@ -25,6 +25,8 @@ let room,
   state,
   report,
   reportTab = 'overview',
+  gradingView = 'all',
+  gradingRule = 'manual',
   selectedStudent,
   selectedQuestion,
   answerFilter = 'all',
@@ -1399,6 +1401,9 @@ async function openReport(id) {
   if (page !== 'analytics') rememberPage();
   report = nextReport;
   reportTab = 'overview';
+  // Every report starts from the untouched ranking and the conservative rule.
+  gradingView = 'all';
+  gradingRule = 'manual';
   answerFilter = 'all';
   page = 'analytics';
   render();
@@ -1508,22 +1513,158 @@ function registerAction(fn) {
   events.set(id, fn);
   return id;
 }
+// Attendance eligibility for grading. Location is evidence for review, not proof of identity:
+// the default rule admits manual confirmations only, and a missing check never admits anyone.
+const GRADING_RULES = {
+  manual: { label: 'Manual confirmation only', statuses: ['confirmed'], file: 'grading-manual' },
+  manual_or_zone: {
+    label: 'Manual confirmation or confident in-zone',
+    statuses: ['confirmed', 'in_zone'],
+    file: 'grading-manual-or-zone',
+  },
+};
+function gradingBoard(rule = gradingRule) {
+  const allowed = (GRADING_RULES[rule] || GRADING_RULES.manual).statuses;
+  const checks = new Map((report.checks || []).map((x) => [x.nick, x.status]));
+  let next = 0;
+  // report.results keeps the saved ranking order, so equal scores keep their original tie order.
+  const rows = (report.results || []).map((r) => {
+    const status = checks.get(r.nick) || 'not_checked';
+    const eligible = allowed.includes(status);
+    return {
+      nick: r.nick,
+      place: r.place,
+      total: r.total,
+      status,
+      eligible,
+      gradingRank: eligible ? ++next : null,
+      // Anything not admitted and not manually marked absent still needs a teacher decision.
+      pending: !eligible && status !== 'rejected',
+    };
+  });
+  return {
+    rows,
+    eligible: rows.filter((r) => r.eligible),
+    pending: rows.filter((r) => r.pending),
+    rejected: rows.filter((r) => r.status === 'rejected'),
+    zoneUsed: rows.some((r) => r.status === 'in_zone'),
+  };
+}
+function segmented(label, items, current, setter) {
+  return ui`<div class="segmented" role="group" aria-label="${esc(label)}"><span class="segmented-label">${esc(label)}</span>${items.map(([v, n]) => ui`<button data-action="${registerAction(() => setter(v))}" class="${current === v ? 'primary' : ''}" aria-pressed="${current === v}">${esc(n)}</button>`).join('')}</div>`;
+}
+function gradingRuleChoice() {
+  return segmented(
+    tx('Eligibility rule'),
+    Object.entries(GRADING_RULES).map(([v, r]) => [v, tx(r.label)]),
+    gradingRule,
+    (v) => {
+      gradingRule = v;
+      render();
+    }
+  );
+}
+function gradingSummary(board) {
+  return ui`<p class="grading-summary" role="status"><b>${board.eligible.length}</b> / <b>${board.rows.length}</b> eligible for grading · <b>${board.pending.length}</b> awaiting review · <b>${board.rejected.length}</b> marked not present</p>${gradingRule === 'manual_or_zone' && !board.zoneUsed ? uh('<p class="muted grading-note">No confident in-zone location results in this session: only manual confirmations count.</p>') : ''}`;
+}
+async function reviewAttendance(nick, status) {
+  const id = report.session.id;
+  await api('/sessions/' + id + '/attendance', { nick, status });
+  const fresh = await api('/sessions/' + id);
+  if (report?.session.id !== id) return;
+  report = fresh;
+  render();
+  toast(tx('Attendance updated.'));
+}
+function reviewActions(row) {
+  if (!report.canReview) return '';
+  return (
+    (row.status === 'confirmed'
+      ? ''
+      : button(tx('Confirm presence'), () => reviewAttendance(row.nick, 'confirmed'))) +
+    (row.status === 'rejected'
+      ? ''
+      : button(tx('Not present'), () => reviewAttendance(row.nick, 'rejected')))
+  );
+}
 function reportLeaderboard() {
-  const checks = new Map(report.checks.map((x) => [x.nick, x.status]));
-  return ui`<div class="card"><h2>Leaderboard</h2><p>Quiz results are preserved separately from attendance. Review the top 10 before awarding grades.</p>${table(
-    [tx('Rank'), tx('Student'), tx('Score'), tx('Correct'), tx('Tab leaves'), tx('Attendance'), ''],
-    report.results.map((r) =>
-      tr([
-        r.place,
-        esc(r.nick),
-        r.total,
-        studentStats(r.nick).correct,
-        tabLeaveCount(r.nick),
-        badge(checks.get(r.nick)),
-        button(tx('View all answers'), () => openStudent(r.nick)),
-      ])
-    )
-  )}</div>`;
+  const board = gradingBoard();
+  const eligibleOnly = gradingView === 'eligible';
+  const controls =
+    segmented(
+      tx('Ranking'),
+      [
+        ['all', tx('All participants')],
+        ['eligible', tx('Eligible for grading')],
+      ],
+      gradingView,
+      (v) => {
+        gradingView = v;
+        render();
+      }
+    ) + gradingRuleChoice();
+  const answers = (r) => button(tx('View all answers'), () => openStudent(r.nick));
+  const body = eligibleOnly
+    ? table(
+        [
+          tx('Grading rank'),
+          tx('Overall rank'),
+          tx('Student'),
+          tx('Score'),
+          tx('Correct'),
+          tx('Tab leaves'),
+          tx('Attendance'),
+          '',
+        ],
+        board.eligible.map((r) =>
+          tr([
+            ui`<b class="grading-rank">${r.gradingRank}</b>`,
+            r.place,
+            esc(r.nick),
+            r.total,
+            studentStats(r.nick).correct,
+            tabLeaveCount(r.nick),
+            badge(r.status),
+            answers(r) + reviewActions(r),
+          ])
+        )
+      ) +
+      (board.rows.length > board.eligible.length
+        ? ui`<div class="space"></div><h3>Not eligible under this rule</h3><p class="muted">These participants keep their quiz result and overall rank. Review them before awarding grades.</p>` +
+          table(
+            [tx('Overall rank'), tx('Student'), tx('Score'), tx('Attendance'), ''],
+            board.rows
+              .filter((r) => !r.eligible)
+              .map((r) =>
+                tr([r.place, esc(r.nick), r.total, badge(r.status), answers(r) + reviewActions(r)])
+              )
+          )
+        : '')
+    : table(
+        [
+          tx('Rank'),
+          tx('Student'),
+          tx('Score'),
+          tx('Correct'),
+          tx('Tab leaves'),
+          tx('Attendance'),
+          tx('Grading rank'),
+          '',
+        ],
+        board.rows.map((r) =>
+          tr([
+            r.place,
+            esc(r.nick),
+            r.total,
+            studentStats(r.nick).correct,
+            tabLeaveCount(r.nick),
+            badge(r.status),
+            r.gradingRank ?? '—',
+            answers(r) + reviewActions(r),
+          ])
+        )
+      );
+  return ui`<div class="card"><h2>Leaderboard</h2><p>Quiz results are preserved separately from attendance. Review the top 10 before awarding grades.</p><div class="grading-controls">${controls}</div>${gradingSummary(board)}${body}</div>`;
 }
 function answerStatus(a) {
   return !a ? 'unanswered' : a.correct ? 'correct' : 'incorrect';
@@ -1688,7 +1829,7 @@ function shareReport() {
     )}`
   );
 }
-function reportFilename(onlyConfirmed = false) {
+function reportFilename(rule = '') {
   const clean = (value) =>
     String(value ?? '')
       .normalize('NFKC')
@@ -1705,25 +1846,58 @@ function reportFilename(onlyConfirmed = false) {
       group ? 'group-' + group : '',
       clean(report.session.date),
       clean(report.session.id),
-      onlyConfirmed ? 'attendance' : 'all',
+      GRADING_RULES[rule]?.file || 'all',
     ]
       .filter(Boolean)
       .join('_') + '.csv'
   );
 }
 function exportReport() {
-  const checks = new Map(report.checks.map((x) => [x.nick, x.status]));
+  // Same rule and the same derived list as the Leaderboard tab shows.
+  const rule = gradingRule;
+  const board = gradingBoard(rule);
+  const eligibleFirst = gradingView === 'eligible';
   modal(
     tx('Export results'),
-    ui`<p>Keep quiz results separate from attendance. Spreadsheet cells are escaped to prevent formula execution.</p>${button(tx('All participants · CSV'), () => downloadCsv(false))}${button(tx('Confirmed / in-zone only · CSV'), () => downloadCsv(true))}`
+    ui`<p>Keep quiz results separate from attendance. Spreadsheet cells are escaped to prevent formula execution.</p><p>Eligibility rule: <b>${esc(tx(GRADING_RULES[rule].label))}</b></p>${gradingSummary(board)}${
+      board.pending.length
+        ? ui`<div class="grading-pending"><h3>Review before exporting</h3><p class="muted">These participants are not in the grading list under the selected rule.</p><ul>${board.pending.map((r) => ui`<li><span>#${r.place} ${esc(r.nick)}</span> ${badge(r.status)}</li>`).join('')}</ul>${button(
+            tx('Review attendance'),
+            () => {
+              closeModal();
+              gradingView = 'eligible';
+              setReportTab('leaderboard');
+            }
+          )}</div>`
+        : ''
+    }<div class="row">${button(tx('All participants · CSV'), () => downloadCsv(false), !eligibleFirst)}${button(tx('Eligible for grading · CSV'), () => downloadCsv(true), eligibleFirst)}</div>`
   );
-  function downloadCsv(onlyConfirmed) {
-    const csv = [
-      [tx('Rank'), tx('Student'), tx('Score'), tx('Attendance')],
-      ...report.results
-        .filter((r) => !onlyConfirmed || ['confirmed', 'in_zone'].includes(checks.get(r.nick)))
-        .map((r) => [r.place, r.nick, r.total, checks.get(r.nick) || 'not_checked']),
-    ]
+  function downloadCsv(eligibleOnly) {
+    const csv = (
+      eligibleOnly
+        ? [
+            [
+              tx('Grading rank'),
+              tx('Overall rank'),
+              tx('Student'),
+              tx('Score'),
+              tx('Attendance'),
+              tx('Eligibility rule'),
+            ],
+            ...board.eligible.map((r) => [
+              r.gradingRank,
+              r.place,
+              r.nick,
+              r.total,
+              r.status,
+              tx(GRADING_RULES[rule].label),
+            ]),
+          ]
+        : [
+            [tx('Rank'), tx('Student'), tx('Score'), tx('Attendance')],
+            ...board.rows.map((r) => [r.place, r.nick, r.total, r.status]),
+          ]
+    )
       .map((row) =>
         row
           .map(
@@ -1733,10 +1907,10 @@ function exportReport() {
           .join(',')
       )
       .join('\r\n');
-    const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = reportFilename(onlyConfirmed);
+    a.download = reportFilename(eligibleOnly ? rule : '');
     a.click();
     URL.revokeObjectURL(url);
   }

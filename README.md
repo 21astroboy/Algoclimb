@@ -83,7 +83,7 @@ command reads environment variables; it does not automatically load `.env`.
 4. Optionally enable attendance by location. On HTTPS, the teacher supplies a center and radius; 200 m is a starting point to test on site.
 5. Open the lobby. Students scan that room's QR, enter their assigned nickname and select an avatar. Project only the student join screen, not your private controls.
 6. Start, pause, resume, extend or skip rounds. A valid submission consumes the attempt; an invalid format does not. Recently disconnected students have a short reconnect grace period.
-7. Open **My sessions → Report**. Inspect the leaderboard, individual answers and question statistics; export CSV for everyone or only confirmed/in-zone participants.
+7. Open **My sessions → Report**. Inspect the leaderboard, individual answers and question statistics; switch the leaderboard to participants eligible for grading and export CSV for everyone or only for them.
 
 Select **AlgoClimb** for **Overview** or use **← Back** to return within the workspace while the class continues.
 
@@ -168,7 +168,7 @@ The **Accuracy by question** chart labels each bar with the percentage correct a
 
 Tab-leave counts appear live and in saved reports. A count records the page becoming hidden during a question while connected. Offline exits can be missed, and the count gives no duration or evidence of intent.
 
-**Export CSV** offers **All participants · CSV** and **Confirmed / in-zone only · CSV**. The filename includes the session title, group/stream when available, date, session ID and export scope (`all` or `attendance`).
+**Export CSV** offers **All participants · CSV** and **Eligible for grading · CSV** (the eligibility rule chosen on the Leaderboard tab: manual confirmation only, or manual confirmation or in-zone). The filename includes the session title, group/stream when available, date, session ID and export scope (`all`, `grading-manual` or `grading-manual-or-zone`).
 
 ![Workspace analytics with separate report tabs](docs/images/en/workspace-analytics.png)
 
