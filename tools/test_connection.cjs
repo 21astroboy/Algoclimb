@@ -99,7 +99,7 @@ test('waking with a socket that looks open but is dead reconnects within the pro
 test('unacknowledged answer triggers a probe and a reconnect instead of hanging', () => {
   const x = setup(); const socket = x.sockets[0]; socket.open();
   vm.runInContext("submitAnswer('t1', { choice: 0 });", x.context);
-  assert.deepEqual(socket.sent.at(-1), { type: 'answer', taskId: 't1', payload: { choice: 0 } });
+  assert.deepEqual(socket.sent.at(-1), { type: 'answer', taskId: 't1', payload: { choice: 0 }, attempt: 1 });
   x.advance(5000); x.run(5000);
   assert.equal(socket.sent.at(-1).type, 'ping');
   x.advance(2500); x.run(2500); x.run(1000);
@@ -108,6 +108,9 @@ test('unacknowledged answer triggers a probe and a reconnect instead of hanging'
   assert.equal(x.sockets[1].sent[0].recovery, 'answer_timeout');
   // The answer stays queued until the server re-sends the task after rejoin.
   assert.equal(vm.runInContext('pendingAnswer && pendingAnswer.taskId', x.context), 't1');
+  // Redelivery on the new socket re-sends the same answer with attempt incremented (server counts attempt > 1 as a resend).
+  vm.runInContext('flushAnswer();', x.context);
+  assert.deepEqual(x.sockets[1].sent.at(-1), { type: 'answer', taskId: 't1', payload: { choice: 0 }, attempt: 2 });
 });
 test('acknowledged answer with a live connection does not reconnect', () => {
   const x = setup(); const socket = x.sockets[0]; socket.open();
