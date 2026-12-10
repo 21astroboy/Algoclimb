@@ -666,10 +666,17 @@ class Game:
             "currentType": task["type"] if task else None,
             "currentId": task["id"] if task else None,
             "currentTitle": task["title"] if task else None,
+            "currentPrompt": task["prompt"] if task else None,
+            # Варианты в том порядке, в каком их видят студенты в этом раунде.
+            "currentOptions": [task["options"][i] for i in self.round_perm]
+            if task and task["type"] == "choice" and self.round_perm
+            else None,
             "currentAnswer": bank.answer_text(task) if task else None,
             "deadline": self.round_deadline
             if (running and not self.intermission and not self.paused)
             else 0,
+            # На паузе deadline не идёт: пульту нужен замороженный остаток.
+            "pauseRemaining": self.pause_remain if (running and self.paused) else 0,
             "limit": self.time_limit_for(task) if task else 0,
             "serverTime": int(time.time() * 1000),
             "answeredCount": len(self.round_answered),

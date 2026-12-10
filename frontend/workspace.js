@@ -977,6 +977,8 @@ async function openRoom(id, remember = true) {
   }
   room = id;
   state = null;
+  socketLost = false;
+  answerRound = null;
   pendingImport = null;
   if (socket) {
     socket.onclose = null;
@@ -1001,6 +1003,8 @@ function connectRoom() {
     if (socket !== ws) return;
     const m = JSON.parse(e.data);
     if (m.type === 'state') {
+      if (Number.isFinite(m.serverTime)) clockOffset = m.serverTime - Date.now();
+      socketLost = false;
       state = { ...state, ...m };
       if (page === 'lobby') render();
     }
@@ -1013,6 +1017,8 @@ function connectRoom() {
       return;
     }
     $('connection').textContent = tx('Reconnecting… Your class continues on the server.');
+    socketLost = true;
+    if (page === 'lobby' && state) render();
     reconnectTimer = setTimeout(connectRoom, Math.min(10000, 500 * 2 ** Math.min(retry++, 5)));
   };
 }
@@ -1180,6 +1186,84 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+// Карточка текущего вопроса. Время считается от серверного deadline с поправкой на разницу
+// часов (serverTime), локальный интервал только перерисовывает цифры.
+let clockOffset = 0,
+  socketLost = false,
+  answerRound = null;
+const QUESTION_TYPES = {
+  choice: 'Multiple choice',
+  graph: 'Build graph',
+  order: 'Traversal / ordering',
+  sort: 'Sorting',
+  blank: 'Fill blanks',
+};
+function liveStatus() {
+  if (socketLost) return 'reconnecting';
+  if (state.session.status === 'finished') return 'finished';
+  if (state.paused) return 'paused';
+  if (state.intermission) return 'waiting';
+  return 'active';
+}
+function liveRemaining() {
+  const status = liveStatus();
+  if (status === 'paused') return Number(state.pauseRemaining) || 0;
+  if (status !== 'active' || !state.deadline) return null;
+  return Math.max(0, state.deadline - (Date.now() + clockOffset));
+}
+function clockText(ms) {
+  if (ms === null) return '--:--';
+  const seconds = Math.ceil(ms / 1000);
+  return ui`${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+function tickLiveTimer() {
+  const el = $('liveTimer');
+  if (!el || !state) return;
+  const ms = liveRemaining();
+  el.textContent = clockText(ms);
+  el.classList.toggle('is-low', liveStatus() === 'active' && ms !== null && ms <= 10000);
+  const bar = $('liveTimeBar');
+  if (bar)
+    bar.style.width =
+      ms === null || !state.limit ? '0%' : Math.min(100, (ms / state.limit) * 100) + '%';
+}
+setInterval(tickLiveTimer, 250);
+function liveQuestionCard() {
+  const status = liveStatus();
+  const label = {
+    active: tx('Question is open'),
+    paused: tx('Paused'),
+    waiting: tx('Waiting for the next question'),
+    finished: tx('Session finished'),
+    reconnecting: tx('Reconnecting…'),
+  }[status];
+  if (status === 'finished')
+    return ui`<section class="card live-question is-finished" aria-label="${esc(tx('Current question'))}"><span class="live-state">${esc(label)}</span><p class="live-note">${esc(tx('Results are saved. Open the saved report to review answers.'))}</p></section>`;
+  if (boardExpanded) answerRound = null;
+  const roster = state.roster || [],
+    offline = roster.filter((s) => !s.connected).length,
+    shown = answerRound === state.round,
+    ms = liveRemaining(),
+    options = Array.isArray(state.currentOptions) ? state.currentOptions : [];
+  const hasQuestion = state.round >= 0 && state.currentTitle != null;
+  return ui`<section class="card live-question is-${status}" aria-label="${esc(tx('Current question'))}"><div class="live-question-top"><div class="live-question-meta"><span class="live-state">${esc(label)}</span><b>${esc(tx('Question'))} ${state.round + 1} / ${state.roundTotal}</b>${state.currentType ? ui`<span class="tag">${esc(tx(QUESTION_TYPES[state.currentType] || state.currentType))}</span>` : ''}</div><div class="live-timer-box"><strong id="liveTimer" class="live-timer${status === 'active' && ms !== null && ms <= 10000 ? ' is-low' : ''}" role="timer" aria-label="${esc(tx('Time left'))}">${clockText(ms)}</strong><span class="live-time-track" aria-hidden="true"><i id="liveTimeBar" style="width:${ms === null || !state.limit ? 0 : Math.min(100, (ms / state.limit) * 100)}%"></i></span></div></div>${
+    hasQuestion
+      ? ui`<h2 class="live-title" title="${esc(state.currentTitle)}">${esc(state.currentTitle)}</h2>${state.currentPrompt ? ui`<div class="live-prompt" data-preserve-scroll="live-prompt" tabindex="0">${esc(state.currentPrompt)}${options.length ? ui`<ol class="live-options">${options.map((o) => ui`<li>${esc(o)}</li>`).join('')}</ol>` : ''}</div>` : ''}`
+      : ''
+  }<div class="live-question-foot"><span class="live-answered"><b>${Number(state.answeredCount) || 0} / ${roster.length}</b> ${esc(tx('answered'))}${offline ? ui` · ${offline} ${esc(tx('offline'))}` : ''}${roster.length ? '' : ui` · ${esc(tx('Nobody has joined yet'))}`}</span>${
+    hasQuestion && state.currentAnswer != null
+      ? button(shown ? tx('Hide answer') : tx('Show answer'), () => {
+          answerRound = shown ? null : state.round;
+          render();
+        })
+      : ''
+  }</div>${
+    hasQuestion && shown
+      ? ui`<div class="answerbox correct live-answer"><small>${esc(tx('CORRECT ANSWER'))} · ${esc(tx('visible only in this control panel'))}</small><p>${esc(state.currentAnswer)}</p></div>`
+      : ''
+  }</section>`;
+}
+
 function lobbyView() {
   if (!state) return heading(tx('Opening session…'), tx('Connecting to your classroom.'));
   const running = state.session.status === 'running',
@@ -1211,7 +1295,7 @@ function lobbyView() {
             : button(tx('Open saved report'), async () => {
                 await navigate('sessions');
               })
-        }<b>Question ${state.round + 1} / ${state.roundTotal} · ${state.answeredCount} answered</b><span class="tab-leaves">↗ ${(state.leaderboard || []).reduce((n, s) => n + (Number(s.tabLeaves) || 0), 0)} tab leaves</span></div><div class="space"></div>${competitionBoard()}<div class="space"></div>`
+        }<span class="tab-leaves">↗ ${(state.leaderboard || []).reduce((n, s) => n + (Number(s.tabLeaves) || 0), 0)} tab leaves</span></div><div class="space"></div>${liveQuestionCard()}<div class="space"></div>${competitionBoard()}<div class="space"></div>`
       : '') +
     ui`<div class="two"><div class="card"><h2>Participants · ${state.roster.length}</h2><p>${state.roster.filter((x) => x.connected).length} connected · ${state.roster.filter((x) => !x.connected).length} offline. Rejoining preserves answers.</p><div class="roster">${state.roster.map((s) => ui`<div class="roster-item"><b>${esc(s.nick)}</b><br>${badge(s.connected ? 'connected' : 'offline')}<br>${badge(checks.get(s.nick)?.status)}<br><span class="tab-leaves">↗ ${Number(state.leaderboard?.find((r) => r.nick === s.nick)?.tabLeaves) || 0} tab leaves</span><div class="space"></div>${button(tx('Confirm presence'), () => markAttendance(s.nick, 'confirmed'))}${button(tx('Not present'), () => markAttendance(s.nick, 'rejected'))}</div>`).join('')}</div></div><aside class="stack"><div class="card empty"><h2>Student access</h2><div class="qr">${state.qrSvg || ''}</div><p><a href="${esc(state.joinUrl)}" target="_blank" rel="noopener">${esc(state.joinUrl)}</a></p>${button(
       tx('Copy join link'),

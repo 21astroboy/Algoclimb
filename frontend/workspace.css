@@ -1176,3 +1176,142 @@ button.active:not(:disabled):active {
 .card p.error {
   color: #b62f42;
 }
+
+/* Карточка текущего вопроса в пульте преподавателя */
+.live-question {
+  border-left: 5px solid #2f7d5b;
+  padding: 18px 24px;
+}
+.live-question.is-paused {
+  border-left-color: #b78b00;
+}
+.live-question.is-waiting,
+.live-question.is-finished {
+  border-left-color: #8a99ad;
+}
+.live-question.is-reconnecting {
+  border-left-color: #b62f42;
+}
+.live-question-top,
+.live-question-foot {
+  display: flex;
+  gap: 12px 20px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.live-question-meta {
+  display: flex;
+  gap: 8px 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.live-state {
+  background: #e4f3ec;
+  color: #1f5c41;
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.is-paused .live-state {
+  background: #fff4cf;
+  color: #7a5c00;
+}
+.is-waiting .live-state,
+.is-finished .live-state {
+  background: #eef2f7;
+  color: #46566b;
+}
+.is-reconnecting .live-state {
+  background: #fde8eb;
+  color: #9c2637;
+}
+.live-timer-box {
+  display: grid;
+  gap: 5px;
+  justify-items: end;
+  min-width: 96px;
+}
+.live-timer {
+  font-size: 30px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #19263c;
+}
+.live-timer.is-low {
+  color: #b62f42;
+}
+.is-paused .live-timer,
+.is-waiting .live-timer,
+.is-reconnecting .live-timer {
+  color: #8a99ad;
+}
+.live-time-track {
+  display: block;
+  width: 96px;
+  height: 4px;
+  border-radius: 2px;
+  background: #e6ebf2;
+  overflow: hidden;
+}
+.live-time-track i {
+  display: block;
+  height: 100%;
+  background: #2f7d5b;
+}
+.is-paused .live-time-track i {
+  background: #b78b00;
+}
+.live-title {
+  margin: 14px 0 6px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+.live-prompt {
+  max-height: 9.6em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  font-size: 15px;
+  color: #33435a;
+}
+.live-options {
+  margin: 8px 0 0;
+  padding-left: 26px;
+  list-style: upper-alpha;
+  white-space: normal;
+}
+.live-question-foot {
+  margin-top: 14px;
+}
+.live-answered {
+  color: #46566b;
+}
+.card p.live-note {
+  margin: 10px 0 0;
+}
+.live-answer {
+  margin-top: 14px;
+}
+.live-answer p {
+  margin: 4px 0 0;
+  color: #19263c;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .live-question {
+    padding: 16px;
+  }
+  .live-timer-box {
+    justify-items: start;
+  }
+}

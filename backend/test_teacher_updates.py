@@ -98,6 +98,46 @@ class TeacherUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(final["leaderboard"][0]["answers"][0]["correct"])
         game.session_details.assert_called_once()
 
+    async def test_live_state_carries_question_text_and_server_clock(self):
+        game = main.Game()
+        game.send = AsyncMock()
+        game.teachers.add(object())
+        game.session.update(status="running", test=True)
+        game.order = [TASK]
+        game.round = 0
+        game.round_perm = [1, 0]
+        game.round_deadline = 9_999_999_999_999
+        await game.broadcast_teacher()
+        live = game.send.call_args.args[1]
+        self.assertEqual(live["currentPrompt"], "Pick B")
+        self.assertEqual(live["currentOptions"], ["B", "A"])
+        self.assertEqual(live["deadline"], game.round_deadline)
+        self.assertEqual(live["pauseRemaining"], 0)
+        self.assertGreater(live["serverTime"], 0)
+
+        game._schedule = Mock()
+        game.broadcast_students = AsyncMock()
+        game.round_deadline = live["serverTime"] + 20_000
+        await game.pause_round()
+        paused = game.send.call_args.args[1]
+        self.assertEqual(paused["deadline"], 0)
+        self.assertTrue(19_000 < paused["pauseRemaining"] <= 20_000)
+        await game.add_round_time(15_000)
+        extended = game.send.call_args.args[1]
+        self.assertEqual(extended["pauseRemaining"], paused["pauseRemaining"] + 15_000)
+        await game.resume_round()
+        resumed = game.send.call_args.args[1]
+        self.assertEqual(resumed["pauseRemaining"], 0)
+        self.assertEqual(resumed["deadline"], game.round_deadline)
+        self.assertTrue(
+            34_000 < resumed["deadline"] - resumed["serverTime"] <= 35_000,
+            "the resumed deadline keeps the frozen remainder plus the added time",
+        )
+
+        game.intermission = True
+        await game.broadcast_teacher()
+        self.assertEqual(game.send.call_args.args[1]["deadline"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

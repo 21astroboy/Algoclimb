@@ -56,6 +56,7 @@ node tools/check_session_timing.cjs
 node tools/check_workspace_ux.cjs
 node tools/check_analytics_chart.cjs
 node tools/check_climb_board.cjs
+node tools/check_live_question.cjs
 ```
 
 On macOS, a local browser can be selected without downloading another one:
@@ -85,6 +86,8 @@ Run `npm run test:layout` and `node tools/check_workspace.cjs` against the local
   composition, the empty-selection guard, explicit whole bank, mixed subjects and access lost before opening.
 - `check_workspace_ux.cjs`: button states, logo/back, nested report navigation, tab counters and session dialog.
 - `check_climb_board.cjs`: realistic large rosters, checkpoint distribution, long names, filtering and scrolling.
+- `check_live_question.cjs`: live question card states, server-clock timer under a skewed local clock, private
+  answer reveal, reload/reconnect, long prompts and empty or partly offline groups.
 
 For telemetry changes, check both browser event eligibility and server persistence. A counter in a live
 payload alone does not prove a saved report receives the event. Include an unknown/kicked identity boundary.
