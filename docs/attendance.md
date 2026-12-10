@@ -80,9 +80,26 @@ Under **Current session → Participants**, use **Confirm presence** or **Not pr
 priority over later student location submissions. Finished rooms reject new automatic location checks and require
 manual review; room controls are available until normal room retirement/closure. Saved reports remain available.
 
-The normal leaderboard retains all quiz scores. **Confirmed / in-zone only · CSV** includes participants with
-`confirmed` or `in_zone`; it does not rewrite the original ranking or award grades automatically. Review unclear
-participants before using the export for grading.
+The normal leaderboard retains all quiz scores. In a saved report, **Analytics → Leaderboard** switches between
+**All participants** and **Eligible for grading**. The eligible list is derived from the saved ranking: it shows a
+separate grading rank next to the unchanged overall rank and score, and equal scores keep the order of the overall
+ranking. The teacher chooses the eligibility rule explicitly:
+
+| Rule | Admitted statuses |
+| --- | --- |
+| **Manual confirmation only** (default) | `confirmed` |
+| **Manual confirmation or confident in-zone** | `confirmed`, `in_zone` |
+
+No other status admits a participant. A missing check, `not_required`, `needs_review` and `outside` all stay out of
+the grading list, so a session without a location check never makes everyone eligible automatically; they are
+counted as awaiting review until the teacher decides. Location remains supporting evidence, not proof of identity.
+
+The session owner (or an administrator) can use **Confirm presence** / **Not present** directly in the report; the
+eligible list is recalculated immediately. Colleagues with a read-only report grant see both rankings but cannot
+change decisions. **Export CSV** first lists the participants still awaiting review, then offers
+**All participants · CSV** and **Eligible for grading · CSV**. The latter uses the rule selected on screen and
+contains grading rank, overall rank, score, attendance status and the rule. Nothing rewrites the original ranking or
+awards grades automatically.
 
 Raw student latitude/longitude is not stored in attendance records. The record contains status, distance, accuracy,
 time and, for manual decisions, reviewer identity. The teacher center is part of private room configuration and its

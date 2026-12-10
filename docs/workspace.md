@@ -50,7 +50,7 @@ Reports have real navigation: Overview, Leaderboard, Students, Questions and Con
 
 The student browser sends `tableave` when a joined student hides the page while the question screen is visible, the session is unfinished and the socket is open. Live counts appear on participant cards. Saved counts and Connections entries come from timestamped events in ordinary sessions. Practice sessions do not create ordinary saved history, and legacy reports may lack these records. Offline exits and pages killed by the OS can go unrecorded. The events give neither absence duration nor proof of misconduct.
 
-Saved report CSV names include the session title, group/stream when present, date, session ID and scope (`all` or `attendance`). The filename normalizes the title and replaces unsafe characters such as path separators and control characters while retaining Cyrillic. Example filename `algoclimb_Графы поток 2_group-2_2026-11-28_44_all.csv`.
+Saved report CSV names include the session title, group/stream when present, date, session ID and scope (`all`, `grading-manual` or `grading-manual-or-zone`). The filename normalizes the title and replaces unsafe characters such as path separators and control characters while retaining Cyrillic. Example filename `algoclimb_Графы поток 2_group-2_2026-11-28_44_all.csv`.
 
 ### Classroom climb display
 
@@ -64,7 +64,7 @@ Enable attendance while preparing the room, request the teacher's position and c
 
 Students explicitly request a fresh location reading. The server checks distance, both devices' reported accuracy and freshness. Results are **in zone**, **outside**, or **needs review**. Unavailable/denied location permission does not stop joining, answering or reconnecting. The teacher can mark **confirmed** or **rejected** independently; later location attempts cannot overwrite that manual decision. The server stores distance, accuracy, status, reviewer and time, not the student's raw latitude/longitude. The teacher's center is retained in the private room snapshot.
 
-Browser geolocation requires HTTPS (localhost is a development exception). A normal VPN does not necessarily change device positioning, but fallback providers and location-spoofing tools can affect it. Coordinates are client-provided and cannot establish presence conclusively. Review top-ranking participants personally when awarding grades. Quiz score is not changed by attendance; CSV exports can include everyone or only manually confirmed/in-zone students.
+Browser geolocation requires HTTPS (localhost is a development exception). A normal VPN does not necessarily change device positioning, but fallback providers and location-spoofing tools can affect it. Coordinates are client-provided and cannot establish presence conclusively. Review top-ranking participants personally when awarding grades. Quiz score is not changed by attendance; The report leaderboard and CSV exports can show everyone or only participants eligible for grading under an explicit rule: manual confirmation only (default), or manual confirmation or a confident in-zone reading. The eligible list has its own grading rank and keeps the overall rank and score.
 
 ## Read-only developer access
 

@@ -140,6 +140,9 @@ jobs:
       - name: Live question card states and server timer
         run: node tools/check_live_question.cjs
 
+      - name: Attendance-eligible grading leaderboard and export
+        run: node tools/check_grading_leaderboard.cjs
+
   # ─────────────────────────────── Docker (сборка образа) ────────────────
   docker:
     name: Docker — build

@@ -580,6 +580,67 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(workspace.geo_status(190, 200, 20), "needs_review")
         self.assertLess(workspace.distance((55, 37), (55, 37)), 0.01)
 
+    def test_report_attendance_review_is_owner_only_and_keeps_results(self):
+        owner, owner_user, _ = self.teacher(["oop"])
+        stranger, _, _ = self.teacher(["oop"])
+        reader, reader_user, _ = self.teacher(["oop"])
+        room = "grading-" + secrets.token_hex(6)
+        sid = db.create_session(1, {"title": "Grading", "sections": ["oop"], "questions": []})
+        for table, col in (
+            ("results", "session_id"),
+            ("attendance", "session_id"),
+            ("session_readers", "session_id"),
+            ("session_owners", "session_id"),
+            ("sessions", "id"),
+        ):
+            self.addCleanup(db._exec, f"DELETE FROM {table} WHERE {col}=?", (sid,))
+        self.addCleanup(db._exec, "DELETE FROM attendance_checks WHERE room=?", (room,))
+        db._exec("INSERT INTO session_owners VALUES(?,?,?)", (sid, owner_user["id"], room))
+        ranking = [{"nick": "Ada", "score": 90}, {"nick": "Bo", "score": 90}]
+        for row in ranking:
+            db.record_attendance(sid, row["nick"], "", "127.0.0.1")
+        db.finish_session(sid, ranking)
+        reader_email = db._all("SELECT email FROM users WHERE id=?", (reader_user["id"],))[0][
+            "email"
+        ]
+        self.client.post(
+            f"/api/workspace/admin/sessions/{sid}/access",
+            json={"email": reader_email, "sections": ["oop"]},
+        ).raise_for_status()
+        url = f"/api/workspace/sessions/{sid}"
+
+        before = owner.get(url).json()
+        self.assertTrue(before["canReview"])
+        # No location check and no manual decision: nobody is admitted implicitly.
+        self.assertEqual(before["checks"], [])
+        decision = {"nick": "Bo", "status": "confirmed"}
+        self.assertEqual(stranger.post(url + "/attendance", json=decision).status_code, 404)
+        self.assertFalse(reader.get(url).json()["canReview"])
+        self.assertEqual(reader.post(url + "/attendance", json=decision).status_code, 403)
+        self.assertEqual(owner.get(url).json()["checks"], [])
+        for bad in (
+            {"nick": "Nobody", "status": "confirmed"},
+            {"nick": "Bo", "status": "in_zone"},
+            {"nick": ["Bo"], "status": "confirmed"},
+        ):
+            self.assertEqual(owner.post(url + "/attendance", json=bad).status_code, 400, bad)
+        self.assertEqual(owner.post(url + "/attendance", json=decision).status_code, 200)
+        after = owner.get(url).json()
+        self.assertEqual(
+            [(c["nick"], c["status"], c["reviewed_by"]) for c in after["checks"]],
+            [("Bo", "confirmed", owner_user["id"])],
+        )
+        # The quiz ranking, including the order of equal scores, is not rewritten.
+        self.assertEqual(after["results"], before["results"])
+        self.assertEqual(
+            [(r["nick"], r["place"]) for r in after["results"]], [("Ada", 1), ("Bo", 2)]
+        )
+        owner.post(
+            url + "/attendance", json={"nick": "Bo", "status": "rejected"}
+        ).raise_for_status()
+        self.assertEqual(owner.get(url).json()["checks"][0]["status"], "rejected")
+        self.assertEqual(self.client.post(url + "/attendance", json=decision).status_code, 200)
+
     def start_rejection(self, client, rid, **message):
         """Send `start` straight over the teacher socket, bypassing the workspace form."""
         with client.websocket_connect(f"/teacher?room={rid}") as ws:

@@ -128,6 +128,14 @@ def location_settings(value):
     return {"latitude": lat, "longitude": lon, "accuracy": accuracy, "radius": radius}
 
 
+def can_review_session(u, sid):
+    """Attendance decisions belong to the session owner (or an administrator)."""
+    if u["role"] == "admin":
+        return True
+    owners = db._all("SELECT owner_id FROM session_owners WHERE session_id=?", (sid,))
+    return bool(owners and owners[0]["owner_id"] == u["id"])
+
+
 def register(app, rooms, new_room, teacher_key):
     def room_for(u, room_id):
         g = rooms.get(room_id)
@@ -511,9 +519,44 @@ def register(app, rooms, new_room, teacher_key):
                 "participants": db.history_records(sid, "attendance", 10000),
                 "events": db.history_records(sid, "events", 10000),
                 "checks": checks,
+                # Read-only report grants can inspect attendance but not decide it.
+                "canReview": bool(owner) and can_review_session(u, sid),
             }
 
         return await asyncio.to_thread(read)
+
+    @app.post("/api/workspace/sessions/{sid}/attendance")
+    async def review_session_attendance(sid: int, request: Request):
+        """Manual presence decision from a saved report; quiz results are never touched."""
+        u = ac.current(request)
+        ac.own_session(u, sid)
+        body = await read_json(request)
+        nick = body.get("nick")
+        status = body.get("status")
+
+        def write():
+            owner = db._all("SELECT room FROM session_owners WHERE session_id=?", (sid,))
+            if not owner or not can_review_session(u, sid):
+                raise HTTPException(403, "Only the session owner can review attendance.")
+            known = isinstance(nick, str) and db._all(
+                "SELECT 1 AS found FROM results WHERE session_id=? AND nick=? "
+                "UNION SELECT 1 FROM attendance WHERE session_id=? AND nick=?",
+                (sid, nick, sid, nick),
+            )
+            if not known or status not in ("confirmed", "rejected", "needs_review"):
+                raise HTTPException(400, "Choose a participant and attendance status.")
+            room_id = owner[0]["room"]
+            db._exec(
+                "INSERT INTO attendance_checks(room,nick,status,reviewed_by,at) VALUES(?,?,?,?,?) ON CONFLICT(room,nick) DO UPDATE SET status=excluded.status,reviewed_by=excluded.reviewed_by,at=excluded.at",
+                (room_id, nick, status, u["id"], int(time.time())),
+            )
+            return room_id
+
+        room_id = await asyncio.to_thread(write)
+        g = rooms.get(room_id)
+        if g is not None:
+            g.mark_teacher_dirty()
+        return {"ok": True}
 
     @app.post("/api/workspace/keys")
     async def create_key(request: Request):
