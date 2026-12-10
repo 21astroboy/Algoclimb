@@ -518,6 +518,7 @@ def register(app, rooms, new_room, teacher_key):
                 "results": db.history_records(sid, "results", 10000),
                 "participants": db.history_records(sid, "attendance", 10000),
                 "events": db.history_records(sid, "events", 10000),
+                "connections": db.connection_report(sid),
                 "checks": checks,
                 # Read-only report grants can inspect attendance but not decide it.
                 "canReview": bool(owner) and can_review_session(u, sid),

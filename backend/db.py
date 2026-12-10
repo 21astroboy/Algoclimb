@@ -12,7 +12,7 @@ import json
 import os
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Рантайм-данные (БД, логи сессий) — в backend/data/runtime/ (том Docker).
@@ -55,6 +55,21 @@ _conn.executescript(
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       session_id INTEGER, nick TEXT, kind TEXT, at TEXT
     );
+    -- Диагностика связи: один интервал = одна потеря связи участника (ended_at
+    -- NULL — не вернулся). Только ник сессии, без IP, user agent и секретов.
+    CREATE TABLE IF NOT EXISTS connection_intervals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id INTEGER, nick TEXT, started_at TEXT, ended_at TEXT,
+      recovery_ms INTEGER, cause TEXT, close_code INTEGER, client_reason TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0, flaps INTEGER NOT NULL DEFAULT 0,
+      app_version TEXT
+    );
+    CREATE TABLE IF NOT EXISTS connection_stats (
+      session_id INTEGER, nick TEXT, app_version TEXT,
+      hb_n INTEGER, hb_sum INTEGER, hb_max INTEGER,
+      ack_n INTEGER, ack_sum INTEGER, ack_max INTEGER, redelivered INTEGER,
+      PRIMARY KEY (session_id, nick)
+    );
     CREATE TABLE IF NOT EXISTS session_metadata (
       session_id INTEGER PRIMARY KEY, metadata_json TEXT NOT NULL
     );
@@ -69,6 +84,7 @@ _conn.executescript(
     CREATE INDEX IF NOT EXISTS idx_attendance_session ON attendance(session_id);
     CREATE INDEX IF NOT EXISTS idx_results_session ON results(session_id);
     CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id);
+    CREATE INDEX IF NOT EXISTS idx_conn_intervals_session ON connection_intervals(session_id);
     """
 )
 _conn.commit()
@@ -99,7 +115,16 @@ def _all(sql, args=()):
 
 def wipe_all():
     with _lock:
-        for t in ("answers", "results", "events", "attendance", "session_metadata", "sessions"):
+        for t in (
+            "answers",
+            "results",
+            "events",
+            "attendance",
+            "connection_intervals",
+            "connection_stats",
+            "session_metadata",
+            "sessions",
+        ):
             _conn.execute("DELETE FROM " + t + ";")
         try:
             _conn.execute("DELETE FROM sqlite_sequence;")
@@ -166,6 +191,167 @@ def record_result(sid, nick, base, mult, total, place):
 
 def record_event(sid, nick, kind):
     _exec("INSERT INTO events(session_id,nick,kind,at) VALUES(?,?,?,?)", (sid, nick, kind, _now()))
+
+
+# ------------------------------------------------------------------ диагностика связи
+# Повторный обрыв не позже FLAP_MS после возвращения продолжает тот же интервал:
+# «мигающая» сеть — одно отключение, а не несколько пострадавших.
+FLAP_MS = 10_000
+CONN_CAUSES = ("closed", "stale", "send_failed", "socket_error", "server_restart")
+
+
+def _parse_iso(value):
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _ms_between(start, end):
+    a, b = _parse_iso(start), _parse_iso(end)
+    return max(0, int((b - a).total_seconds() * 1000)) if a and b else None
+
+
+def open_connection_interval(sid, nick, cause=None, close_code=None):
+    """Start (or continue) an outage. cause is None when nothing was observed."""
+    if cause not in CONN_CAUSES:
+        cause = None
+    if not isinstance(close_code, int) or not 1000 <= close_code <= 4999:
+        close_code = None
+    with _lock, _conn:
+        row = _conn.execute(
+            "SELECT id FROM connection_intervals WHERE session_id=? AND nick=? AND ended_at IS NULL "
+            "ORDER BY id DESC LIMIT 1",
+            (sid, nick),
+        ).fetchone()
+        if row:
+            return row["id"]
+        last = _conn.execute(
+            "SELECT id,ended_at FROM connection_intervals WHERE session_id=? AND nick=? "
+            "ORDER BY id DESC LIMIT 1",
+            (sid, nick),
+        ).fetchone()
+        now = _now()
+        gap = _ms_between(last["ended_at"], now) if last and last["ended_at"] else None
+        if gap is not None and gap <= FLAP_MS:
+            _conn.execute(
+                "UPDATE connection_intervals SET ended_at=NULL, recovery_ms=NULL, flaps=flaps+1, "
+                "cause=COALESCE(cause,?), close_code=COALESCE(close_code,?) WHERE id=?",
+                (cause, close_code, last["id"]),
+            )
+            return last["id"]
+        cur = _conn.execute(
+            "INSERT INTO connection_intervals(session_id,nick,started_at,cause,close_code) "
+            "VALUES(?,?,?,?,?)",
+            (sid, nick, now, cause, close_code),
+        )
+        return cur.lastrowid
+
+
+def close_connection_interval(
+    sid, nick, client_reason=None, app_version=None, attempts=0, outage_ms=0
+):
+    """The participant is back. Without an open interval a client-reported outage is recorded."""
+    with _lock, _conn:
+        now = _now()
+        row = _conn.execute(
+            "SELECT id,started_at,attempts FROM connection_intervals WHERE session_id=? AND nick=? "
+            "AND ended_at IS NULL ORDER BY id DESC LIMIT 1",
+            (sid, nick),
+        ).fetchone()
+        outage_ms = outage_ms if isinstance(outage_ms, int) and 0 < outage_ms <= 3_600_000 else 0
+        if row is None:
+            if not outage_ms:
+                return None
+            # The server never saw the loss (dead socket replaced by the new one).
+            started = (datetime.now(timezone.utc) - timedelta(milliseconds=outage_ms)).isoformat()
+            cur = _conn.execute(
+                "INSERT INTO connection_intervals(session_id,nick,started_at,ended_at,recovery_ms,"
+                "client_reason,attempts,app_version) VALUES(?,?,?,?,?,?,?,?)",
+                (sid, nick, started, now, outage_ms, client_reason, max(1, attempts), app_version),
+            )
+            return cur.lastrowid
+        recovery = max(_ms_between(row["started_at"], now) or 0, outage_ms)
+        _conn.execute(
+            "UPDATE connection_intervals SET ended_at=?, recovery_ms=?, client_reason=?, "
+            "attempts=?, app_version=COALESCE(?,app_version) WHERE id=?",
+            (
+                now,
+                recovery,
+                client_reason,
+                max(attempts, row["attempts"] or 0, 1),
+                app_version,
+                row["id"],
+            ),
+        )
+        return row["id"]
+
+
+def save_connection_stats(sid, nick, diag):
+    """Aggregated, bounded latency numbers (written on disconnect and at session end)."""
+    if not isinstance(diag, dict):
+        return
+    _exec(
+        "INSERT OR REPLACE INTO connection_stats(session_id,nick,app_version,hb_n,hb_sum,hb_max,"
+        "ack_n,ack_sum,ack_max,redelivered) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (
+            sid,
+            nick,
+            diag.get("version"),
+            diag.get("hbN", 0),
+            diag.get("hbSum", 0),
+            diag.get("hbMax", 0),
+            diag.get("ackN", 0),
+            diag.get("ackSum", 0),
+            diag.get("ackMax", 0),
+            diag.get("redelivered", 0),
+        ),
+    )
+
+
+def connection_report(sid):
+    """Per-session summary: who came back, who did not, who simply never answered."""
+    intervals = _all(
+        "SELECT nick,started_at AS startedAt,ended_at AS endedAt,recovery_ms AS recoveryMs,"
+        "cause,close_code AS closeCode,client_reason AS clientReason,attempts,flaps,"
+        "app_version AS appVersion FROM connection_intervals WHERE session_id=? ORDER BY id",
+        (sid,),
+    )
+    stats = _all(
+        "SELECT nick,app_version AS appVersion,hb_n AS hbN,hb_sum AS hbSum,hb_max AS hbMax,"
+        "ack_n AS ackN,ack_sum AS ackSum,ack_max AS ackMax,redelivered FROM connection_stats "
+        "WHERE session_id=?",
+        (sid,),
+    )
+    nicks = [r["nick"] for r in _all("SELECT nick FROM attendance WHERE session_id=?", (sid,))]
+    answered = {
+        r["nick"] for r in _all("SELECT DISTINCT nick FROM answers WHERE session_id=?", (sid,))
+    }
+    by_nick = {}
+    for item in intervals:
+        by_nick.setdefault(item["nick"], []).append(item)
+    returned, not_returned = [], []
+    for nick, items in by_nick.items():
+        (not_returned if any(i["endedAt"] is None for i in items) else returned).append(nick)
+    unanswered = [n for n in nicks if n not in answered]
+    times = [
+        i["recoveryMs"] for nick in returned for i in by_nick[nick] if i["recoveryMs"] is not None
+    ]
+    return {
+        "intervals": intervals,
+        "stats": stats,
+        "summary": {
+            "affected": len(by_nick),
+            "returned": sorted(returned),
+            "notReturned": sorted(not_returned),
+            # Silence is not a network failure: split by whether the person ever lost the link.
+            "noAnswers": sorted(unanswered),
+            "noAnswersStayedConnected": sorted(n for n in unanswered if n not in by_nick),
+            "minRecoveryMs": min(times) if times else None,
+            "maxRecoveryMs": max(times) if times else None,
+            "unknownCause": sum(1 for i in intervals if not i["cause"]),
+        },
+    }
 
 
 # ------------------------------------------------------------------ чтение для аналитики

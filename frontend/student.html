@@ -529,6 +529,18 @@
       let probeTimer = null;
       let lastPong = 0;
       let recoveryReason = 'initial';
+      const APP_VERSION = '2026.12.1'; // попадает в диагностику связи (без UA и персональных данных)
+      let lostAt = 0; // когда клиент заметил потерю связи
+      let reconnectAttempts = 0;
+      let pingSentAt = 0;
+      let ackSentAt = 0;
+      const diagBuf = { hbN: 0, hbSum: 0, hbMax: 0, ackN: 0, ackSum: 0, ackMax: 0 };
+      function noteDiag(kind, ms) {
+        if (!(ms >= 0) || ms > 600000) return;
+        diagBuf[kind + 'N']++;
+        diagBuf[kind + 'Sum'] += ms;
+        diagBuf[kind + 'Max'] = Math.max(diagBuf[kind + 'Max'], ms);
+      }
       const HEARTBEAT_MS = 4000; // как часто шлём ping
       const PONG_TIMEOUT_MS = 10000; // нет pong дольше — сокет считаем мёртвым
       const PROBE_MS = 2500; // быстрая проверка после возврата на вкладку
@@ -546,6 +558,8 @@
       }
       function scheduleReconnect(reason) {
         recoveryReason = reason;
+        if (!lostAt) lostAt = Date.now();
+        reconnectAttempts++;
         clearInterval(heartbeatTimer);
         clearTimeout(probeTimer);
         probeTimer = null;
@@ -571,7 +585,14 @@
       }
       function sendPing() {
         try {
-          ws.send(JSON.stringify({ type: 'ping' }));
+          const msg = { type: 'ping' };
+          if (diagBuf.hbN || diagBuf.ackN) {
+            msg.diag = { ...diagBuf };
+            diagBuf.hbN = diagBuf.hbSum = diagBuf.hbMax = 0;
+            diagBuf.ackN = diagBuf.ackSum = diagBuf.ackMax = 0;
+          }
+          pingSentAt = Date.now();
+          ws.send(JSON.stringify(msg));
           return true;
         } catch (e) {
           abandonSocket('send_failed');
@@ -629,6 +650,8 @@
           return;
         }
         try {
+          pendingAnswer.attempt = (pendingAnswer.attempt || 0) + 1;
+          ackSentAt = Date.now();
           ws.send(JSON.stringify(pendingAnswer));
         } catch (e) {
           abandonSocket('send_failed');
@@ -670,7 +693,15 @@
           const p = pendingJoin || (me && !me.done ? lastJoin : null);
           pendingJoin = null;
           if (p) {
-            socket.send(JSON.stringify({ ...p, recovery: recoveryReason }));
+            socket.send(
+              JSON.stringify({
+                ...p,
+                recovery: recoveryReason,
+                appVersion: APP_VERSION,
+                attempt: reconnectAttempts,
+                outageMs: lostAt ? Date.now() - lostAt : 0,
+              })
+            );
           }
           checkConnection();
         };
@@ -679,6 +710,8 @@
           const message = JSON.parse(e.data);
           if (message.type === 'pong') {
             lastPong = Date.now();
+            if (pingSentAt) noteDiag('hb', lastPong - pingSentAt);
+            pingSentAt = 0;
             return;
           }
           handle(message);
@@ -814,6 +847,8 @@
         }
         if (m.type === 'joined') {
           me = m;
+          lostAt = 0;
+          reconnectAttempts = 0;
           $('joinErr').textContent = '';
           if (m.resume) {
             lastJoin = {
@@ -857,11 +892,15 @@
           return;
         }
         if (m.type === 'answered') {
+          if (ackSentAt) noteDiag('ack', Date.now() - ackSentAt);
+          ackSentAt = 0;
           settleAnswer();
           showAnswered(m);
           return;
         }
         if (m.type === 'answerRejected') {
+          if (ackSentAt) noteDiag('ack', Date.now() - ackSentAt);
+          ackSentAt = 0;
           if (pendingAnswer && pendingAnswer.taskId === m.taskId) settleAnswer();
           if (!curTask || m.taskId !== curTask.id) return;
           answered = false;
