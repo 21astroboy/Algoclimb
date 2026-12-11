@@ -493,5 +493,12 @@
   "Review before exporting": "Проверьте перед выгрузкой",
   "These participants are not in the grading list under the selected rule.": "Эти участники не входят в список для оценивания по выбранному правилу.",
   "Review attendance": "Проверить посещаемость",
-  "not required": "проверка не требовалась"
+  "not required": "проверка не требовалась",
+  "Detailed data": "Подробные данные",
+  "Saved answers, correct answers, time, points, attendance and connection events. Missing legacy data stays empty.": "Сохранённые ответы, правильные ответы, время, баллы, посещаемость и события подключения. Отсутствующие данные старых сессий остаются пустыми.",
+  "Workbook · XLSX": "Книга · XLSX",
+  "Results · CSV": "Итоги · CSV",
+  "Answers · CSV": "Ответы · CSV",
+  "Events · CSV": "События · CSV",
+  "Attendance · CSV": "Посещаемость · CSV"
 }

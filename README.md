@@ -168,7 +168,7 @@ The **Accuracy by question** chart labels each bar with the percentage correct a
 
 Tab-leave counts appear live and in saved reports. A count records the page becoming hidden during a question while connected. Offline exits can be missed, and the count gives no duration or evidence of intent.
 
-**Export CSV** offers **All participants · CSV** and **Eligible for grading · CSV** (the eligibility rule chosen on the Leaderboard tab: manual confirmation only, or manual confirmation or in-zone). The filename includes the session title, group/stream when available, date, session ID and export scope (`all`, `grading-manual` or `grading-manual-or-zone`).
+**Export CSV** offers **All participants · CSV** and **Eligible for grading · CSV** (the eligibility rule chosen on the Leaderboard tab: manual confirmation only, or manual confirmation or in-zone). The filename includes the session title, group/stream when available, date, session ID and export scope (`all`, `grading-manual` or `grading-manual-or-zone`). The same menu also exports saved answers, correct answers, time, points, attendance and connection events as one XLSX workbook or separate CSV files; unrecorded legacy values stay empty and formula-like text is neutralized.
 
 ![Workspace analytics with separate report tabs](docs/images/en/workspace-analytics.png)
 

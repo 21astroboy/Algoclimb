@@ -8,12 +8,13 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 
-from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 import accounts as ac
 import catalog
 import db
+import export_report as export
 from developer_api import read_json as _read_json
 from developer_api import session_info
 from import_bank import validate_tasks
@@ -524,6 +525,37 @@ def register(app, rooms, new_room, teacher_key):
             }
 
         return await asyncio.to_thread(read)
+
+    @app.get("/api/workspace/sessions/{sid}/export")
+    async def export_report(
+        sid: int,
+        request: Request,
+        dataset: str = "all",
+        fmt: str = Query("xlsx", alias="format"),
+        rule: str = "all",
+    ):
+        """CSV (один набор) или XLSX (все листы); права и данные те же, что у отчёта."""
+        if fmt not in ("csv", "xlsx") or rule not in export.RULES:
+            raise HTTPException(400, "Unknown export format or eligibility rule.")
+        if dataset not in export.DATASETS and not (dataset == "all" and fmt == "xlsx"):
+            raise HTTPException(400, "Choose one dataset for CSV or the workbook for XLSX.")
+        data = await report(sid, request)  # own_session: чужие сессии дают 404
+        sets = await asyncio.to_thread(export.build_datasets, data, rule)
+        if fmt == "xlsx":
+            body = await asyncio.to_thread(export.to_xlsx, sets)
+            media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        else:
+            body = await asyncio.to_thread(export.to_csv, sets[dataset])
+            media = "text/csv; charset=utf-8"
+        name = f"algoclimb-session-{sid}-{dataset}-{rule}.{fmt}"
+        return Response(
+            body,
+            media_type=media,
+            headers={
+                "Content-Disposition": f'attachment; filename="{name}"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     @app.post("/api/workspace/sessions/{sid}/attendance")
     async def review_session_attendance(sid: int, request: Request):

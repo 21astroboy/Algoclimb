@@ -199,6 +199,32 @@ const initialChecks = () => [
       results.map((r) => [String(r.place), r.nick, String(r.total)])
     );
     assert.equal(allCsv.lines[2][3], 'not_checked');
+
+    // Detailed export: the scope selector sends the on-screen rule to the server for every dataset.
+    const detail = async (button) => {
+      const pending = p.waitForEvent('download');
+      await dialog.getByRole('button', { name: button, exact: true }).click();
+      const url = new URL((await pending).url());
+      assert.equal(url.pathname, '/api/workspace/sessions/7/export');
+      return Object.fromEntries(url.searchParams);
+    };
+    await dialog.locator('#exportScope').selectOption('eligible');
+    assert.deepEqual(await detail('Answers · CSV'), {
+      dataset: 'answers',
+      format: 'csv',
+      rule: 'manual_or_zone',
+    });
+    assert.deepEqual(await detail('Workbook · XLSX'), {
+      dataset: 'all',
+      format: 'xlsx',
+      rule: 'manual_or_zone',
+    });
+    await dialog.locator('#exportScope').selectOption('all');
+    assert.deepEqual(await detail('Events · CSV'), {
+      dataset: 'events',
+      format: 'csv',
+      rule: 'all',
+    });
     await dialog.getByRole('button', { name: 'Review attendance', exact: true }).click();
     assert.equal(await p.locator('.modalback').count(), 0);
     assert.equal(await pressed('Ranking'), 'Eligible for grading');

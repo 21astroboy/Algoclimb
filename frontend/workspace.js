@@ -1870,8 +1870,20 @@ function exportReport() {
             }
           )}</div>`
         : ''
-    }<div class="row">${button(tx('All participants · CSV'), () => downloadCsv(false), !eligibleFirst)}${button(tx('Eligible for grading · CSV'), () => downloadCsv(true), eligibleFirst)}</div>`
+    }<div class="row">${button(tx('All participants · CSV'), () => downloadCsv(false), !eligibleFirst)}${button(tx('Eligible for grading · CSV'), () => downloadCsv(true), eligibleFirst)}</div><h3>Detailed data</h3><p class="muted">Saved answers, correct answers, time, points, attendance and connection events. Missing legacy data stays empty.</p><label>${tx('Participants')}<select id="exportScope"><option value="all"${eligibleFirst ? '' : ' selected'}>${esc(tx('All participants'))}</option><option value="eligible"${eligibleFirst ? ' selected' : ''}>${esc(tx('Eligible for grading'))}</option></select></label><div class="row">${button(tx('Workbook · XLSX'), () => downloadDetail('all', 'xlsx'), true)}${button(tx('Results · CSV'), () => downloadDetail('results', 'csv'))}${button(tx('Answers · CSV'), () => downloadDetail('answers', 'csv'))}${button(tx('Events · CSV'), () => downloadDetail('events', 'csv'))}${button(tx('Attendance · CSV'), () => downloadDetail('attendance', 'csv'))}</div>`
   );
+  function downloadDetail(dataset, format) {
+    // The server checks access again and applies the same rule to every dataset.
+    const eligibleOnly = $('exportScope').value === 'eligible';
+    const a = document.createElement('a');
+    a.href =
+      '/api/workspace/sessions/' +
+      encodeURIComponent(report.session.id) +
+      '/export?' +
+      new URLSearchParams({ dataset, format, rule: eligibleOnly ? rule : 'all' });
+    a.download = '';
+    a.click();
+  }
   function downloadCsv(eligibleOnly) {
     const csv = (
       eligibleOnly

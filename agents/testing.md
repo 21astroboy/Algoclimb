@@ -35,7 +35,7 @@ Run backend tests with an absolute temporary runtime path:
   export CONFIG_PATH="$PWD/backend/config/config.example.json" GSHEETS=0
   cd backend
   python -m smoke_test && python -m unittest \
-    test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank test_workspace
+    test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank test_workspace test_export_report
 )
 (cd backend && python -m e2e_test)
 python -m unittest tools.test_reliability
@@ -76,6 +76,7 @@ Run `npm run test:layout` and `node tools/check_workspace.cjs` against the local
 - `test_connection_recovery`: recovery secrets, disconnect grace, dead socket handling and tab-leave batching.
 - `test_teacher_updates`: reconnect/answer bursts remain cheap; detailed history is sent at finish.
 - `test_import_bank`: uploaded bank validity and supported task formats.
+- `test_export_report`: report XLSX/CSV datasets, formula guard, attendance rule filter and access;
 - `test_workspace`: account/room/report isolation, invitations/recovery, attendance, settings and sharing;
   empty selection over HTTP and the teacher socket, mixed subjects and access revoked before Start.
 - `test_connection.cjs`: student connection code under deterministic silent/open/closed socket failures.
