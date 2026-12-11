@@ -1,5 +1,8 @@
 """Subject navigation and metadata shared by the catalog and session history."""
 
+import hashlib
+import json
+
 SECTIONS = {"algorithms": "Algorithms", "oop": "OOP", "graphs": "Graphs", "db": "DB", "nn": "NN"}
 
 
@@ -49,3 +52,27 @@ def metadata(tasks, title=None, source="library"):
         "questions": [{"id": t["id"], "title": t["title"], "type": t["type"]} for t in tasks],
         "provenance": "recorded",
     }
+
+
+def version(task):
+    """Short content fingerprint of a question: conditions, answer key and checker fields.
+
+    The bank has no explicit revision numbers, so two questions are "the same version"
+    exactly when this value matches. A sort array regenerated for every session
+    (see bank.paramize_task) is not part of the definition.
+    """
+    body = {
+        k: v
+        for k, v in task.items()
+        if k not in ("correctAnswer",) and v is not None and not callable(v)
+    }
+    if (
+        body.get("type") == "sort"
+        and not body.get("custom")
+        and body.get("paramize") is not False
+        and len(body.get("array") or []) >= 3
+    ):
+        body.pop("array", None)
+        body.pop("expected", None)
+    text = json.dumps(body, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:8]

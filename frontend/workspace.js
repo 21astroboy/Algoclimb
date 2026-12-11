@@ -37,6 +37,7 @@ let room,
   picked = new Set(),
   geo = null,
   pendingImport = null,
+  pendingRepeat = null,
   reconnectTimer,
   retry = 0;
 let operation = 0;
@@ -344,7 +345,11 @@ function historyTable(rows) {
     [tx('Session / set'), tx('Date'), tx('Status'), tx('Winner'), ''],
     rows.map((s) =>
       tr([
-        ui`<b>${esc(s.title || tx('Legacy session #') + s.id)}</b><br><small>${esc((s.sets || []).map((x) => x.name).join(', '))}</small>`,
+        ui`<b>${esc(s.title || tx('Legacy session #') + s.id)}</b><br><small>${esc((s.sets || []).map((x) => x.name).join(', '))}</small>${
+          s.repeat_of
+            ? ui`<br><small>${esc(fill('Exact repeat of session #{n}', s.repeat_of))}</small>`
+            : ''
+        }`,
         esc(s.date),
         badge(s.status),
         esc(s.winner?.nick || '—'),
@@ -720,34 +725,37 @@ async function configure(selection) {
   const bank = wholeBank();
   const empty = !importId && !taskIds.length;
   // Итог показывает ровно то, что уйдёт на сервер; пустой выбор не превращается в «весь банк» молча.
-  const summary = importId
-    ? ui`<strong>${esc(tx('One-session JSON bank'))}</strong><span>${esc(tx('Separate bank · used for this session only'))}</span>`
-    : empty
-      ? ui`<strong>${esc(tx('No questions selected'))}</strong><span>${esc(tx('Choose a set in the library. A session never falls back to the whole bank on its own.'))}</span><div class="row">${button(
-          tx('Back to library'),
-          async () => {
-            closeModal();
-            await navigate('library');
-          }
-        )}</div>${
-          bank.count
-            ? ui`<label class="checkrow"><input type="checkbox" id="useAllBank" ${prep.allBank && !Array.isArray(selection) ? 'checked' : ''}> ${esc(fill('Use all {n} permitted questions', bank.count))}</label>${compositionList(bank)}`
-            : ui`<span>${esc(tx('Your permitted library has no questions yet.'))}</span>`
-        }`
-      : ui`<strong>${esc(fill('{n} questions will be shown to students', comp.count))}</strong>${compositionList(comp)}${
-          comp.missing
-            ? ui`<p class="error">${esc(fill('{n} selected questions are no longer available to your account and will not be started. Remove them to continue.', comp.missing))}</p><div class="row">${button(
-                tx('Remove unavailable questions'),
-                async () => {
-                  const kept = removeUnavailable(taskIds);
-                  picked = new Set(kept);
-                  closeModal();
-                  if (page === 'library') render();
-                  await configure(kept);
-                }
-              )}</div>`
-            : ''
-        }<span>${esc(tx('Your library stays unchanged'))}</span>`;
+  const repeatOf = pendingImport ? pendingRepeat : prep.repeatOf && prep;
+  const summary = repeatOf
+    ? repeatSummary(repeatOf.repeatOf, repeatOf.importCount)
+    : importId
+      ? ui`<strong>${esc(tx('One-session JSON bank'))}</strong><span>${esc(tx('Separate bank · used for this session only'))}</span>`
+      : empty
+        ? ui`<strong>${esc(tx('No questions selected'))}</strong><span>${esc(tx('Choose a set in the library. A session never falls back to the whole bank on its own.'))}</span><div class="row">${button(
+            tx('Back to library'),
+            async () => {
+              closeModal();
+              await navigate('library');
+            }
+          )}</div>${
+            bank.count
+              ? ui`<label class="checkrow"><input type="checkbox" id="useAllBank" ${prep.allBank && !Array.isArray(selection) ? 'checked' : ''}> ${esc(fill('Use all {n} permitted questions', bank.count))}</label>${compositionList(bank)}`
+              : ui`<span>${esc(tx('Your permitted library has no questions yet.'))}</span>`
+          }`
+        : ui`<strong>${esc(fill('{n} questions will be shown to students', comp.count))}</strong>${compositionList(comp)}${
+            comp.missing
+              ? ui`<p class="error">${esc(fill('{n} selected questions are no longer available to your account and will not be started. Remove them to continue.', comp.missing))}</p><div class="row">${button(
+                  tx('Remove unavailable questions'),
+                  async () => {
+                    const kept = removeUnavailable(taskIds);
+                    picked = new Set(kept);
+                    closeModal();
+                    if (page === 'library') render();
+                    await configure(kept);
+                  }
+                )}</div>`
+              : ''
+          }<span>${esc(tx('Your library stays unchanged'))}</span>`;
   let reading;
   const radiusValue = () => {
     const radius = Number($('geoRadius').value);
@@ -806,7 +814,7 @@ async function configure(selection) {
       : null;
   modal(
     tx('Prepare session'),
-    ui`<p class="muted">Prepare your classroom, then invite students. The quiz starts only when you press Start in the lobby.</p><div class="session-summary" id="sessionSummary">${summary}</div><section class="setup-section"><h3>1 · Class details</h3><div class="setup-grid"><div>${input('sessionTitle', tx('Session title'), prep.title || tx('Class · ') + new Date().toLocaleDateString())}</div><div>${input('classGroup', tx('Group / cohort number'), prep.stream || '1', 'number')}</div></div>${field(
+    ui`<p class="muted">Prepare your classroom, then invite students. The quiz starts only when you press Start in the lobby.</p><div class="session-summary" id="sessionSummary">${summary}</div><section class="setup-section"><h3>1 · Class details</h3><div class="setup-grid"><div>${input('sessionTitle', tx('Session title'), prep.title || (pendingImport && pendingRepeat?.title) || tx('Class · ') + new Date().toLocaleDateString())}</div><div>${input('classGroup', tx('Group / cohort number'), prep.stream || '1', 'number')}</div></div>${field(
       'revealMode',
       tx('Show answer correctness'),
       [
@@ -869,7 +877,9 @@ async function configure(selection) {
           const title = $('sessionTitle').value;
           const group = Number($('classGroup').value);
           const reveal = $('revealMode').value;
-          if (!room || state?.session.status !== 'lobby') room = await createRoom();
+          // Комнату разового банка и точного повтора уже создал сервер: банк привязан к ней.
+          if (!room || (!pendingImport && state?.session.status !== 'lobby'))
+            room = await createRoom();
           await api('/rooms/' + room + '/settings', {
             title,
             reveal,
@@ -888,6 +898,10 @@ async function configure(selection) {
             allBank,
             timeLimits,
           };
+          if (repeatOf) {
+            prep.repeatOf = repeatOf.repeatOf;
+            prep.importCount = repeatOf.importCount;
+          }
           localStorage.setItem('ac.prep.' + room, JSON.stringify(prep));
           closeModal();
           await openRoom(room);
@@ -941,6 +955,7 @@ async function upload() {
           if (mode === 'once') {
             room = r.room;
             pendingImport = r.import_id;
+            pendingRepeat = null;
             await configure();
           } else {
             await refreshCatalog();
@@ -982,6 +997,7 @@ async function openRoom(id, remember = true) {
   socketLost = false;
   answerRound = null;
   pendingImport = null;
+  pendingRepeat = null;
   if (socket) {
     socket.onclose = null;
     socket.close();
@@ -1338,6 +1354,8 @@ function lobbyReady(prep) {
 }
 // Что именно запустится по Start: тот же состав, который сохранён на сервере.
 function lobbySelection(prep) {
+  if (prep.importId && prep.repeatOf)
+    return ui`<div class="repeat-lobby">${repeatSummary(prep.repeatOf, prep.importCount)}</div>`;
   if (prep.importId) return ui`<p>${esc(tx('One-session JSON bank'))}</p>`;
   const ids = prep.taskIds || [];
   if (ids.length) {
@@ -1382,19 +1400,98 @@ function confirmAction(title, fn) {
       )
   );
 }
+// Точный повтор запускает снимок проведённого занятия, а не текущую библиотеку.
+function repeatSummary(sessionId, count) {
+  return ui`<strong>${esc(fill('Exact repeat of session #{n}', sessionId))}</strong><span>${esc(fill('{n} questions from the saved snapshot', count ?? '—'))} · ${esc(tx('not added to any library'))}</span>`;
+}
+const repeatSources = {
+  library: 'Question library',
+  upload: 'One-session JSON bank',
+  legacy: 'Not recorded (legacy session)',
+};
+const repeatLibrary = {
+  same: ['correct', 'Same as in the library'],
+  changed: ['incorrect', 'Changed in the library'],
+  missing: ['unanswered', 'Not in your library'],
+  one_time: ['unanswered', 'One-session bank only'],
+  available: ['unanswered', 'In your library'],
+};
+const repeatProblems = {
+  unsupported: 'Cannot be run from the snapshot',
+  checker: 'Graded differently now',
+  subject: 'No subject access',
+  private: 'No longer shared with you',
+};
 async function repeatSession(id) {
-  const r = await api('/sessions/' + id);
-  picked = new Set(
-    r.questions.map((q) => q.id).filter((id) => catalog.tasks.some((t) => t.id === id))
+  const plan = await api('/sessions/' + id + '/repeat');
+  const total = plan.questions.length;
+  const exact = plan.exact;
+  const current = plan.current;
+  const rows = plan.questions.map((q, i) => {
+    const [tone, label] = repeatLibrary[q.library];
+    return tr([
+      String(i + 1),
+      ui`<b>${esc(q.title || tx('Unknown question'))}</b><br><small>${esc([q.set, q.id].filter(Boolean).join(' · '))}</small>`,
+      esc(q.type ? tx(q.type) : '—'),
+      q.version ? ui`<code>${esc(q.version)}</code>` : esc(tx('not recorded')),
+      ui`<span class="pill ${tone}">${esc(tx(label))}</span>${
+        q.library === 'changed' ? ui` <code>${esc(q.currentVersion)}</code>` : ''
+      }${q.problem ? ui`<br><span class="pill incorrect">${esc(tx(repeatProblems[q.problem]))}</span>` : ''}`,
+    ]);
+  });
+  const exactCard = exact.available
+    ? ui`<p>${esc(tx('Starts the questions, answer keys and generated data exactly as they were shown in this session, even if the library has changed since.'))}</p><p>${esc(tx('A new room and a new session are created. This report stays unchanged, and the new results are saved separately.'))}</p>${
+        plan.source === 'upload'
+          ? ui`<p>${esc(tx('The one-session bank is taken from the snapshot and is not added to any library.'))}</p>`
+          : ''
+      }${
+        plan.checkerRecorded
+          ? ''
+          : ui`<p class="muted">${esc(tx('This session predates recorded grading-rule versions: questions and answer keys are exact, and answers are graded by the current rules.'))}</p>`
+      }<p class="muted">${esc(tx('Start the prepared room within one hour.'))}</p>${button(
+        fill('Repeat exactly · {n} questions', exact.count),
+        async () => {
+          const r = await api('/sessions/' + id + '/repeat', {});
+          closeModal();
+          picked = new Set();
+          room = r.room;
+          state = null;
+          pendingImport = r.import_id;
+          pendingRepeat = { repeatOf: id, importCount: r.count, title: r.title };
+          rooms = await api('/rooms');
+          await configure();
+        },
+        true
+      )}`
+    : ui`<p class="error" id="repeatExactReason">${esc(tx(exact.message))}</p><p id="repeatExactNext">${esc(tx(exact.next))}</p>`;
+  const currentCard = current.available
+    ? ui`<p>${esc(fill('{n} of {m} questions are in your library now.', current.count).replace('{m}', total))} ${esc(tx('They start in their current library version, which may differ from this session.'))}</p>${
+        current.changed
+          ? ui`<p class="error">${esc(fill('{n} questions changed in the library after this session.', current.changed))}</p>`
+          : ''
+      }${
+        current.missing
+          ? ui`<p class="error">${esc(fill('{n} questions are not in your library and will be left out.', current.missing))}</p>`
+          : ''
+      }${button(fill('Use current library versions · {n} questions', current.count), async () => {
+        closeModal();
+        picked = new Set(current.taskIds);
+        room = null;
+        pendingImport = null;
+        pendingRepeat = null;
+        await configure();
+      })}`
+    : ui`<p id="repeatCurrentReason">${esc(tx('None of these questions is in your library now. Upload the bank again or choose another set in the library.'))}</p>`;
+  modal(
+    tx('Repeat session'),
+    ui`<div class="session-summary" id="repeatSummary"><strong>${esc(plan.session.title)}</strong><span>${esc(tx('Source'))}: ${esc(tx(repeatSources[plan.source] || repeatSources.legacy))}${
+      plan.repeatOf ? ui` · ${esc(fill('Exact repeat of session #{n}', plan.repeatOf))}` : ''
+    }</span><span>${esc(fill(plan.recorded ? '{n} questions recorded in the session snapshot' : '{n} questions known from the session history', total))}</span></div><h3>Composition and versions</h3><p class="muted">The version is a fingerprint of the question text, answer key and checking fields recorded in this session. Every recorded question is listed, including those that cannot be started now.</p><div id="repeatQuestions">${table(
+      ['#', tx('Question'), tx('Type'), tx('Recorded version'), tx('Library now')],
+      rows
+    )}</div><section class="setup-section" id="repeatExact"><h3>Exact repeat of the saved snapshot</h3>${exactCard}</section><section class="setup-section" id="repeatCurrent"><h3>Current library version</h3>${currentCard}</section>`,
+    'repeat-plan'
   );
-  if (!picked.size)
-    throw new Error(
-      tx(
-        'These questions are no longer available in your library. Import a bank or choose another set.'
-      )
-    );
-  room = null;
-  await configure();
 }
 async function openReport(id) {
   const nextReport = await api('/sessions/' + id);

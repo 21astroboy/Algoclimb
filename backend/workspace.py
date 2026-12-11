@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 import accounts as ac
 import catalog
 import db
+import repeat
 from developer_api import read_json as _read_json
 from developer_api import session_info
 from import_bank import validate_tasks
@@ -460,6 +461,10 @@ def register(app, rooms, new_room, teacher_key):
                 "allBank": all_bank,
                 "bankSignature": ac.bank_signature(u, permitted_tasks) if all_bank else None,
             }
+            pending = g.pending_imports.get(import_id) if import_id else None
+            if pending and pending.get("repeatOf") is not None:
+                g.session["preparation"]["repeatOf"] = pending["repeatOf"]
+                g.session["preparation"]["importCount"] = len(pending["tasks"])
             g.session["reveal"] = body.get("reveal", "after")
             if g.session["reveal"] not in ("after", "immediate", "teacher"):
                 raise HTTPException(400, "Invalid answer reveal setting.")
@@ -524,6 +529,45 @@ def register(app, rooms, new_room, teacher_key):
             }
 
         return await asyncio.to_thread(read)
+
+    @app.get("/api/workspace/sessions/{sid}/repeat")
+    async def repeat_plan(sid: int, request: Request):
+        """What Repeat would launch: recorded composition, versions, source and options."""
+        u = ac.current(request)
+        ac.own_session(u, sid)
+        return repeat.public(await asyncio.to_thread(repeat.plan, u, sid))
+
+    @app.post("/api/workspace/sessions/{sid}/repeat")
+    async def repeat_exact(sid: int, request: Request):
+        """Prepare a NEW room from the saved snapshot; the source report is only read."""
+        u = ac.current(request)
+        ac.own_session(u, sid)
+        if u["suspend_after"]:
+            raise HTTPException(403, "Account access ends after the current class.")
+        planned = await asyncio.to_thread(repeat.plan, u, sid)
+        exact = planned["exact"]
+        if not exact["available"]:
+            raise HTTPException(403 if exact["reason"] == "not_owner" else 409, exact["message"])
+        g = new_room(u)
+        key = secrets.token_urlsafe(24)
+        # Same private, one-hour, one-use channel as a one-session import: nothing is
+        # written to teacher_sets, so the snapshot is never published to a library.
+        g.pending_imports[key] = {
+            "tasks": planned["tasks"],
+            "title": planned["title"],
+            "created": time.time(),
+            "source": "snapshot",
+            "origin": planned["source"],
+            "repeatOf": sid,
+        }
+        g.save_snapshot()
+        ac.audit(u["id"], "session_repeated_exactly", f"{sid}:{g.room_id}")
+        return {
+            "room": g.room_id,
+            "import_id": key,
+            "count": len(planned["tasks"]),
+            "title": planned["title"],
+        }
 
     @app.post("/api/workspace/sessions/{sid}/attendance")
     async def review_session_attendance(sid: int, request: Request):

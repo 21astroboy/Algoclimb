@@ -1569,7 +1569,14 @@ class Game:
                         },
                     )
                 title = title.strip()
-            session_meta = catalog.metadata(self.order, title, "upload" if imported else "library")
+            session_meta = catalog.metadata(
+                self.order, title, imported.get("source", "upload") if imported else "library"
+            )
+            if imported and imported.get("repeatOf") is not None:
+                # Точный повтор: новая сессия помнит исходную и происхождение материала.
+                session_meta["repeat_of"] = imported["repeatOf"]
+                session_meta["origin"] = imported.get("origin", "library")
+            session_meta["checker"] = bank.CHECKER_VERSION
             session_meta["attendance_required"] = bool(self.session.get("geo"))
             session_meta["timeLimits"] = self.session.get("timeLimits", {})
             session_meta["feedback_policy"] = self.session.get("reveal", "immediate")

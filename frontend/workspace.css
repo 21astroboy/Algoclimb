@@ -1367,3 +1367,37 @@ button.active:not(:disabled):active {
   justify-content: space-between;
   padding: 4px 0;
 }
+
+/* Диалог повтора занятия: состав, версии и варианты запуска */
+.modal.repeat-plan {
+  width: min(900px, 100%);
+}
+.repeat-plan code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.repeat-plan .table td {
+  vertical-align: top;
+}
+.repeat-plan .table td:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+.repeat-plan .setup-section p.error {
+  color: #b62f42;
+  font-weight: 600;
+}
+.repeat-lobby {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 12px;
+}
+.repeat-lobby span {
+  color: #58708f;
+  font-size: 13px;
+}
+@media (max-width: 700px) {
+  .repeat-plan .table {
+    min-width: 560px;
+  }
+}

@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import json
 import secrets
 import time
 import unittest
@@ -785,6 +786,294 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(self.run_and_finish(c, explicit)[0], ["demo_stack"])
 
+    # ------------------------------------------------------------ exact repeat
+    def run_recorded(self, client, rid):
+        """Start a real (recorded) session in a prepared room, finish it, return (sid, order)."""
+        g = main.rooms[rid]
+        with client.websocket_connect(f"/teacher?room={rid}") as ws:
+            ws.send_json({"type": "start"})
+            deadline = time.time() + 5
+            while g.session["status"] != "running" and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(g.session["status"], "running")
+            sid = g.session["id"]
+            order = copy.deepcopy(g.order)
+            ws.send_json({"type": "finish"})
+            while g.session["status"] == "running" and time.time() < deadline:
+                time.sleep(0.01)
+        self.assertIsInstance(sid, int)
+        return sid, order
+
+    def prepared(self, client, **body):
+        rid = client.post("/api/workspace/rooms", json={}).json()["id"]
+        r = client.post(f"/api/workspace/rooms/{rid}/settings", json={"title": "Class", **body})
+        self.assertEqual(r.status_code, 200, r.text)
+        return rid
+
+    def repeat_exactly(self, client, sid):
+        """The exact-repeat path the workspace uses: plan -> new room -> settings -> start."""
+        r = client.post(f"/api/workspace/sessions/{sid}/repeat", json={})
+        self.assertEqual(r.status_code, 200, r.text)
+        made = r.json()
+        r = client.post(
+            f"/api/workspace/rooms/{made['room']}/settings",
+            json={"title": "Second group", "importId": made["import_id"]},
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        return made, *self.run_recorded(client, made["room"])
+
+    def saved_session(self, owner_id, metadata):
+        sid = db.create_session(1, metadata)
+        db.set_session_status(sid, "finished")
+        if owner_id:
+            db._exec("INSERT INTO session_owners VALUES(?,?,?)", (sid, owner_id, "gone-room"))
+        return sid
+
+    def test_exact_repeat_runs_recorded_version_in_new_room_and_keeps_report(self):
+        c, _u, _ = self.teacher(["algorithms", "graphs"])
+        private = self.private_graph_set(c)
+        set_id = private.rsplit("-", 1)[0]
+        first_room = self.prepared(c, taskIds=["demo_stack", private])
+        sid, order = self.run_recorded(c, first_room)
+        url = f"/api/workspace/sessions/{sid}"
+        report = c.get(url).json()
+        plan = c.get(url + "/repeat").json()
+        self.assertNotIn("tasks", plan)
+        self.assertEqual((plan["source"], plan["recorded"]), ("library", True))
+        self.assertEqual([q["library"] for q in plan["questions"]], ["same", "same"])
+        self.assertTrue(all(q["version"] for q in plan["questions"]))
+        self.assertEqual((plan["exact"]["available"], plan["exact"]["count"]), (True, 2))
+
+        # The library moves on to "v2": another answer key for the same ID.
+        tasks = json.loads(
+            db._all("SELECT tasks FROM teacher_sets WHERE id=?", (set_id,))[0]["tasks"]
+        )
+        tasks[0]["answer"] = 1
+        db._exec("UPDATE teacher_sets SET tasks=? WHERE id=?", (json.dumps(tasks), set_id))
+        plan = c.get(url + "/repeat").json()
+        changed = plan["questions"][1]
+        self.assertEqual(changed["library"], "changed")
+        self.assertNotEqual(changed["version"], changed["currentVersion"])
+        self.assertEqual(plan["current"]["changed"], 1)
+        self.assertEqual(plan["current"]["taskIds"], ["demo_stack", private])
+        self.assertTrue(plan["exact"]["available"])
+
+        made, sid2, order2 = self.repeat_exactly(c, sid)
+        self.assertNotEqual(made["room"], first_room)
+        self.assertNotEqual(sid2, sid)
+        # The recorded v1 ran, not the library's v2.
+        self.assertEqual(order2, order)
+        self.assertEqual(order2[1]["answer"], 0)
+        meta = db.get_session_metadata(sid2)
+        self.assertEqual(
+            (meta["source"], meta["origin"], meta["repeat_of"]), ("snapshot", "library", sid)
+        )
+        self.assertEqual(meta["snapshot"], db.get_session_metadata(sid)["snapshot"])
+        # The source report is untouched and the new results live in their own session.
+        self.assertEqual(c.get(url).json(), report)
+        self.assertEqual(c.get(f"/api/workspace/sessions/{sid2}").json()["session"]["id"], sid2)
+        # The one-use bank is consumed by Start.
+        self.assertEqual(main.rooms[made["room"]].pending_imports, {})
+
+        # Deleted IDs: gone from the owner's set and from the built-in bank.
+        db._exec("UPDATE teacher_sets SET tasks='[]' WHERE id=?", (set_id,))
+        removed = main.bank.BY_ID["demo_stack"]
+        main.bank.TASKS.remove(removed)
+        self.addCleanup(main.bank.TASKS.append, removed)
+        plan = c.get(url + "/repeat").json()
+        self.assertEqual([q["library"] for q in plan["questions"]], ["missing", "missing"])
+        # Nothing disappears from the listing, and the alternative says what is missing.
+        self.assertEqual([q["id"] for q in plan["questions"]], ["demo_stack", private])
+        self.assertEqual((plan["current"]["available"], plan["current"]["missing"]), (False, 2))
+        self.assertTrue(plan["exact"]["available"])
+        _made, _sid3, order3 = self.repeat_exactly(c, sid)
+        self.assertEqual(order3, order)
+
+    def test_one_session_bank_repeats_from_snapshot_without_publication(self):
+        c, u, _ = self.teacher(["graphs"])
+        reader, reader_user, _ = self.teacher(["graphs"])
+        stranger, _, _ = self.teacher(["graphs"])
+        task = {
+            "id": "one",
+            "title": "Workshop-only question",
+            "prompt": "Pick",
+            "type": "choice",
+            "options": ["A", "B"],
+            "answer": 1,
+        }
+        imported = c.post(
+            "/api/workspace/import",
+            json={"title": "Workshop", "section": "graphs", "mode": "once", "tasks": [task]},
+        ).json()
+        r = c.post(
+            f"/api/workspace/rooms/{imported['room']}/settings",
+            json={"title": "Workshop", "importId": imported["import_id"]},
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        sid, order = self.run_recorded(c, imported["room"])
+        url = f"/api/workspace/sessions/{sid}/repeat"
+        sets = db._all("SELECT id, visibility FROM teacher_sets")
+        catalogs = [x.get("/api/workspace/catalog").json() for x in (c, reader, stranger)]
+
+        plan = c.get(url).json()
+        self.assertEqual(plan["source"], "upload")
+        self.assertEqual(plan["questions"][0]["library"], "one_time")
+        self.assertTrue(plan["exact"]["available"])
+        self.assertFalse(plan["current"]["available"])
+
+        # Another teacher without a grant does not even see the session.
+        self.assertEqual(stranger.get(url).status_code, 404)
+        self.assertEqual(stranger.post(url, json={}).status_code, 404)
+        # A read-only grant shows the report and the plan, but never launches the bank.
+        self.client.post(
+            f"/api/workspace/admin/sessions/{sid}/access",
+            json={"email": reader_user["email"], "sections": ["graphs"]},
+        ).raise_for_status()
+        self.addCleanup(db._exec, "DELETE FROM session_readers WHERE session_id=?", (sid,))
+        self.assertEqual(reader.get(f"/api/workspace/sessions/{sid}").status_code, 200)
+        seen = reader.get(url)
+        self.assertEqual(seen.status_code, 200, seen.text)
+        self.assertEqual(seen.json()["exact"]["reason"], "not_owner")
+        self.assertTrue(seen.json()["exact"]["message"] and seen.json()["exact"]["next"])
+        self.assertFalse(seen.json()["current"]["available"])
+        self.assertNotIn("tasks", seen.json())
+        rooms_before = set(main.rooms)
+        for viewer in (reader, self.client):  # a grant holder and a non-owner administrator
+            denied = viewer.post(url, json={})
+            self.assertEqual(denied.status_code, 403, denied.text)
+        self.assertEqual(set(main.rooms), rooms_before)
+        # The grant gives no way to prepare the private IDs through the ordinary path either.
+        foreign = reader.post("/api/workspace/rooms", json={}).json()["id"]
+        r = reader.post(
+            f"/api/workspace/rooms/{foreign}/settings",
+            json={"title": "X", "taskIds": [order[0]["id"]]},
+        )
+        self.assertEqual(r.status_code, 400, r.text)
+
+        made, sid2, order2 = self.repeat_exactly(c, sid)
+        self.assertEqual(order2, order)
+        self.assertEqual(main.rooms[made["room"]].owner_id, u["id"])
+        meta = db.get_session_metadata(sid2)
+        self.assertEqual((meta["source"], meta["origin"]), ("snapshot", "upload"))
+        # Nothing was published: no set rows, and nobody's catalog gained the questions.
+        self.assertEqual(db._all("SELECT id, visibility FROM teacher_sets"), sets)
+        self.assertEqual(
+            [x.get("/api/workspace/catalog").json() for x in (c, reader, stranger)], catalogs
+        )
+        # A repeat of the repeat is still treated as private one-session material.
+        again = c.get(f"/api/workspace/sessions/{sid2}/repeat").json()
+        self.assertEqual((again["source"], again["repeatOf"]), ("upload", sid))
+        self.assertTrue(again["exact"]["available"])
+
+    def test_exact_repeat_is_refused_with_reason_and_alternative(self):
+        c, u, _ = self.teacher(["algorithms", "graphs"])
+        other, other_user, _ = self.teacher(["graphs"])
+        question = {
+            "id": "demo_stack",
+            "title": "Recorded",
+            "prompt": "Pick",
+            "type": "choice",
+            "options": ["A", "B"],
+            "answer": 0,
+            "correctAnswer": "A",
+        }
+        listed = [{"id": "demo_stack", "title": "Recorded", "type": "choice"}]
+        base = {"title": "Old class", "source": "library", "sections": ["algorithms"]}
+
+        def reason(sid, client=c):
+            url = f"/api/workspace/sessions/{sid}/repeat"
+            plan = client.get(url)
+            self.assertEqual(plan.status_code, 200, plan.text)
+            exact = plan.json()["exact"]
+            refused = client.post(url, json={})
+            if exact["available"]:
+                return None, plan.json()
+            self.assertEqual(refused.status_code, 409, refused.text)
+            # The refusal carries the same explanation plus what to do next.
+            self.assertEqual(refused.json()["detail"], exact["message"])
+            self.assertTrue(exact["next"])
+            return exact["reason"], plan.json()
+
+        rooms_before = set(main.rooms)
+        # Legacy: metadata without a snapshot, and no metadata at all.
+        legacy = self.saved_session(u["id"], {**base, "questions": listed})
+        why, plan = reason(legacy)
+        self.assertEqual(why, "no_snapshot")
+        self.assertFalse(plan["recorded"])
+        self.assertEqual(plan["questions"][0]["version"], None)
+        self.assertEqual(plan["questions"][0]["library"], "available")
+        self.assertEqual(plan["current"]["taskIds"], ["demo_stack"])
+        bare = self.saved_session(u["id"], None)
+        db.record_answer(bare, "Student", "demo_stack", True, 1000)
+        db.record_answer(bare, "Student", "deleted_long_ago", False, 1000)
+        why, plan = reason(bare)
+        self.assertEqual(why, "no_snapshot")
+        self.assertEqual(
+            [(q["id"], q["library"]) for q in plan["questions"]],
+            [("demo_stack", "available"), ("deleted_long_ago", "missing")],
+        )
+        self.assertEqual((plan["current"]["count"], plan["current"]["missing"]), (1, 1))
+
+        # Incomplete: a question the engine cannot run, or one missing from the snapshot.
+        broken = {k: v for k, v in question.items() if k != "options"}
+        sid = self.saved_session(u["id"], {**base, "questions": listed, "snapshot": [broken]})
+        why, plan = reason(sid)
+        self.assertEqual((why, plan["questions"][0]["problem"]), ("incomplete", "unsupported"))
+        two = [*listed, {"id": "second", "title": "Second", "type": "choice"}]
+        sid = self.saved_session(u["id"], {**base, "questions": two, "snapshot": [question]})
+        self.assertEqual(reason(sid)[0], "incomplete")
+
+        # Changed checker: the recorded key no longer follows from the recorded fields,
+        # or the session was graded by another version of the rules.
+        drifted = {**question, "correctAnswer": "B"}
+        sid = self.saved_session(u["id"], {**base, "questions": listed, "snapshot": [drifted]})
+        why, plan = reason(sid)
+        self.assertEqual((why, plan["questions"][0]["problem"]), ("checker", "checker"))
+        good = {**base, "questions": listed, "snapshot": [question]}
+        versioned = self.saved_session(u["id"], {**good, "checker": main.bank.CHECKER_VERSION})
+        self.assertEqual(reason(versioned)[0], None)
+        current_version = main.bank.CHECKER_VERSION
+        main.bank.CHECKER_VERSION = current_version + 1
+        try:
+            self.assertEqual(reason(versioned)[0], "checker")
+        finally:
+            main.bank.CHECKER_VERSION = current_version
+        # A snapshot older than checker versioning is exact in content and says so.
+        unversioned = self.saved_session(u["id"], good)
+        why, plan = reason(unversioned)
+        self.assertEqual((why, plan["checkerRecorded"]), (None, False))
+
+        # Another teacher's set that was shared during the class and withdrawn later.
+        foreign = self.private_graph_set(other)
+        set_id = foreign.rsplit("-", 1)[0]
+        theirs = {**question, "id": foreign, "section": "graphs", "block": set_id}
+        sid = self.saved_session(
+            u["id"],
+            {
+                **base,
+                "sections": ["graphs"],
+                "questions": [{"id": foreign, "title": "Recorded", "type": "choice"}],
+                "snapshot": [theirs],
+            },
+        )
+        why, plan = reason(sid)
+        self.assertEqual((why, plan["questions"][0]["problem"]), ("private", "private"))
+        db._exec("UPDATE teacher_sets SET visibility='shared' WHERE id=?", (set_id,))
+        self.assertEqual(reason(sid)[0], None)
+        db._exec("UPDATE teacher_sets SET visibility='personal' WHERE id=?", (set_id,))
+
+        # Only the successful probes above created rooms, each for the owner.
+        created = set(main.rooms) - rooms_before
+        self.assertEqual(len(created), 3)
+        self.assertTrue(all(main.rooms[r].owner_id == u["id"] for r in created))
+        # Subject access lost: the report itself is closed, and so is its repeat.
+        self.client.post(
+            "/api/workspace/admin/users/" + u["id"], json={"sections": ["graphs"]}
+        ).raise_for_status()
+        for method in (c.get, lambda url: c.post(url, json={})):
+            self.assertEqual(method(f"/api/workspace/sessions/{versioned}/repeat").status_code, 403)
+        self.assertEqual(other_user["role"], "teacher")
+
     def test_csrf_and_legacy_master_key_blocked(self):
         self.assertEqual(
             self.client.post(
@@ -826,8 +1115,6 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(g.session_end_payload(s, [])["review"], [])
             ws = type("FakeWS", (), {"send_text": AsyncMock(), "scope": {}})()
             await g.send(ws, {"type": "answered", "correct": True, "points": 100})
-            import json
-
             data = json.loads(ws.send_text.call_args.args[0])
             self.assertNotIn("correct", data)
             self.assertTrue(data["feedbackHidden"])
