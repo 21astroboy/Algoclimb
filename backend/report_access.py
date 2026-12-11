@@ -171,9 +171,7 @@ def grant(u, sid, address, permitted, expires):
         "granted_at=excluded.granted_at,expires_at=excluded.expires_at",
         (sid, address, json.dumps(permitted), u["id"], now, expires),
     )
-    until = (
-        _UNTIL + datetime.fromtimestamp(expires, timezone.utc).strftime(_ISO) if expires else ""
-    )
+    until = _UNTIL + datetime.fromtimestamp(expires, timezone.utc).strftime(_ISO) if expires else ""
     ac.audit(u["id"], GRANTED, f"{sid}:{address}{until}")
 
 

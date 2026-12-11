@@ -54,7 +54,7 @@ npm run lint
   export EXPLANATIONS_PATH="$RUNTIME_DIR/explanations.json"
   export CONFIG_PATH="$PWD/backend/config/config.example.json" GSHEETS=0
   cd backend
-  python -m smoke_test && python -m unittest test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank test_workspace
+  python -m smoke_test && python -m unittest test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank test_workspace test_report_access
 )
 (cd backend && python -m e2e_test)
 python -m unittest tools.test_reliability
@@ -133,6 +133,13 @@ Run `node tools/check_workspace.cjs` against the same demo to verify subjects,
 JSON import validation, a guest class, key issuance/revocation and history in the browser.
 
 Stop the demo server after capture; its temporary runtime is deleted.
+
+`node tools/check_accounts.cjs` and `node tools/check_report_access.cjs` need a separate account
+server with a temporary `RUNTIME_DIR`, `TEACHER_KEY=LOCAL-TEST-ONLY` and
+`TASK_BANK_PATH=tools/fixtures/screenshot-bank.en.json`, as in the CI step "Personal accounts and
+workspace browser E2E". They use `http://127.0.0.1:8099` unless `WORKSPACE_TEST_URL` is set. The
+report-access check covers the recipient list, the optional term, per-row revocation, the
+explanation of the three rights, a 390-pixel screen, Russian text and role limits.
 
 ## Optional API docs
 

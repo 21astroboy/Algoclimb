@@ -320,7 +320,9 @@ class ReportAccessTests(unittest.TestCase):
         _, _, graphs_only = self.teacher(["graphs"])
         r = owner.post(url, json={"email": graphs_only, "sections": ["oop"]})
         self.assertEqual(r.status_code, 400)
-        self.assertEqual(owner.post(url, json={"email": graphs_only, "sections": []}).status_code, 400)
+        self.assertEqual(
+            owner.post(url, json={"email": graphs_only, "sections": []}).status_code, 400
+        )
         self.assertEqual(owner.post("/api/workspace/admin/invite", json={}).status_code, 403)
 
         # The administrator manages any report, including one without a recorded owner.

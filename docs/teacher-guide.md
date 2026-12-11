@@ -245,7 +245,8 @@ The same section shows status and the owner's reply. Approving existing-subject 
 | Cannot create another room | Close unused unfinished rooms via **My sessions → Close room**. The limit is five; finish running classes first. |
 | Projector window is blocked | Allow pop-ups or use **Copy join link**. Admission uses the particular room's link. |
 | A new student cannot join after start | New participants currently join before start. Existing participants return with their original browser. |
-| Cannot see a colleague's report in the same subject | Ask the owner to use **Share report**; subject access alone is insufficient. |
+| Cannot see a colleague's report in the same subject | Ask the report owner or the administrator to use **Share report**; subject access alone is insufficient. |
+| A shared report disappeared | The grant's end date passed, it was revoked, or your subject access changed. Ask the report owner to check the row in **Share report**. |
 | Location is unavailable | Check HTTPS/permission or confirm presence manually. |
 | API access stopped | Check key expiry/revocation, account password/suspension and subject permissions; generate a replacement if needed. |
 | Updated climb board does not appear | Refresh the teacher page. |
@@ -254,11 +255,19 @@ The same section shows status and the owner's reply. Approving existing-subject 
 
 [Repository layout audit](repository-layout.md).
 
+## Sharing a report for reading
+
+The teacher who owns a report and the administrator see **Share report** in **Analytics**. The dialog explains three separate rights — subject access (administrator only), reading this report, and room control (always the room owner's) — and lists who can read the report: name and email, who granted it and when, whether the invitation is activated, the end date and the state.
+
+To grant reading, enter the teacher email and report subjects, optionally pick **Read access ends on**, then **Grant view access**. The colleague must already have the report's subjects or an unused invitation with them; ask the administrator otherwise. Leave the date empty for no end date; the date is unrelated to the 24-hour API key lifetime. **Change term** prefills the form for a row, **Revoke** removes that row without retyping the email, and **Grant history** shows earlier grants and revocations.
+
+When the term ends or the row is revoked, the colleague loses only this report, in the workspace and in the API; their own rooms, reports and subjects stay. If the administrator removes the colleague's subject before the end date, reading closes too. A reader cannot open this dialog or share the report further.
+
 ## Owner-only actions
 
 Under **Administration → Invite teacher**, the owner enters an email and subjects, creates a link and privately sends it to the colleague. No email is automatically sent. **Teachers → Manage** changes permissions, issues recovery, revokes credentials, suspends now/after class, or removes access and transfers personal sets to the owner.
 
-For a particular report, choose **Report → Share report**, enter the teacher email and report subjects, then **Grant view access**. This also works with an invitation awaiting activation. **Revoke view access** removes the grant. Room control stays with the owner. Administration is hidden from teachers and protected by server-side role checks.
+Administration is hidden from teachers and protected by server-side role checks. **Administration → Report read grants** lists every current report grant with its recipient, grantor, end date and state, and revokes a row directly.
 
 ### Import format and a ready DB example
 

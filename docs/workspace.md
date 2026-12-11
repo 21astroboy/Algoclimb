@@ -46,6 +46,24 @@ During the quiz the teacher can pause and resume, add 15 seconds, skip a questio
 
 Room management and teacher WebSocket access require the room owner or an administrator. The WebSocket rechecks the account login on each teacher message. Catalog access is limited by current subject grants and set visibility. Report detail endpoints check ownership or an explicit read grant and current subject access for teachers. A report share grants reading only.
 
+### Report read grants
+
+Three rights are separate and are explained in the **Share report** dialog:
+
+| Right | Who sets it | What it allows |
+|---|---|---|
+| Subject access | Administrator only (invitation, **Teachers → Manage**, approved request) | Opening a subject's sets and any report of that subject the teacher owns or was granted. |
+| Report reading | The report owner or an administrator (**Analytics → Share report**) | Viewing one saved report in the workspace and through the reader's own API key. |
+| Room control | Nobody: it stays with the room owner (an administrator can also manage rooms) | Starting, pausing, finishing and closing the room. |
+
+**Share report** is shown to the teacher who owns the report (while they still have its subjects) and to the administrator. It lists every recipient: name and email, who granted the reading and when, whether the invitation is activated, the optional end date and the current state — can read, awaiting invitation activation, invitation expired or cancelled, term ended, account suspended, or no subject access. **Revoke** removes that one row without retyping the email; **Change term** prefills the form for the same recipient. The owner can grant, re-grant, change the term and revoke; inviting teachers and changing subject access remain administrator-only, so a recipient must already have the report's subjects or an unused invitation with them. A recipient can only read: the list and every grant action answer 403 for them, so a grant cannot be passed on.
+
+The end date is optional and is at most a year ahead; access lasts to the end of the chosen day. It is unrelated to the 24-hour API key lifetime. The term, a revocation and current subject access are checked on every workspace and API request, so an expired or revoked grant closes both at once while the teacher's own rooms, reports, keys and other subjects are untouched. Subject access removed before the end date also closes reading; restoring it reopens the report within the term. Expired rows stay in the list as "Term ended" until revoked or re-granted.
+
+Each grant and revocation is written to the audit log (`session_read_access_granted` with the end date, `session_read_access_revoked`) with the actor; the dialog shows this history for the report, and **Administration** shows all current grants in **Report read grants** with a per-row **Revoke**, next to the full audit log. The lists never contain invitation links, tokens or API keys.
+
+Endpoints: `GET /api/workspace/sessions/{id}/access` returns `items` and `history`; `POST /api/workspace/sessions/{id}/access` accepts `{email, sections, expires_at}` (`expires_at` is Unix seconds or `null`) or `{email, action: "revoke"}`. The earlier administrator-only `POST /api/workspace/admin/sessions/{id}/access` remains as an alias. The report response includes `canManageAccess`.
+
 Reports have real navigation: Overview, Leaderboard, Students, Questions and Connections. A student's page compares their answer with the correct answer for every recorded question. A question page lists all participants' answers. Connection events identify reconnects/disconnects, not their root cause. New sessions save detailed text, timing and points; old sessions cannot reconstruct answers or question versions that were never saved. Legacy sessions remain visible to the owner.
 
 The student browser sends `tableave` when a joined student hides the page while the question screen is visible, the session is unfinished and the socket is open. Live counts appear on participant cards. Saved counts and Connections entries come from timestamped events in ordinary sessions. Practice sessions do not create ordinary saved history, and legacy reports may lack these records. Offline exits and pages killed by the OS can go unrecorded. The events give neither absence duration nor proof of misconduct.
@@ -68,7 +86,7 @@ Browser geolocation requires HTTPS (localhost is a development exception). A nor
 
 ## Read-only developer access
 
-Create a named key under API keys. Copy it once, keep it server-side and send `Authorization: Bearer <key>`. It expires after exactly 24 hours and can be revoked earlier. Authentication is checked against the current owner account, session ownership and subject permissions on each request. A teacher cannot access another teacher's report by guessing a session ID. The owner may explicitly grant read-only access to selected reports with **Share report**; grants also work for pending invitations and never transfer room controls. Current subject permissions still apply.
+Create a named key under API keys. Copy it once, keep it server-side and send `Authorization: Bearer <key>`. It expires after exactly 24 hours and can be revoked earlier. Authentication is checked against the current owner account, session ownership and subject permissions on each request. A teacher cannot access another teacher's report by guessing a session ID. The report owner or an administrator may explicitly grant read-only access to selected reports with **Share report**; grants also work for pending invitations and never transfer room controls. Current subject permissions still apply. A grant may have its own end date, which is separate from the key's 24 hours: once the grant expires or is revoked, the reader's still-valid key stops returning that report (404) and it disappears from `/api/v1/sessions`.
 
 ```sh
 curl -H "Authorization: Bearer $ALGOCLIMB_API_KEY" https://your-host/api/v1/sessions
