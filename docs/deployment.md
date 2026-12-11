@@ -110,27 +110,146 @@ the configured spreadsheets with its email, and configure `gsheets.streams` and 
 mapping. Start with the UI's **Preview**. Sheet names may remain Russian; translation of
 the interface does not rename external spreadsheet tabs.
 
-## Backup and recovery
+## Backups
 
-Keep private copies of `secrets/`, `.env`, your working config, and `backend/data/runtime/`.
-Runtime contains SQLite history, custom questions and the live-session snapshot. Store backups
-outside the public repository.
+`./algoclimb up` and `deploy` also start the `backup` Compose service
+(`backend/backup.py daemon`, same image). Without any configuration it:
 
-For a simple consistent backup, schedule downtime and stop writes before copying:
+1. creates an archive every 24 hours in `./backups` on the host (directory mode `700`,
+   files `600`);
+2. after each new archive runs a **restore drill**: unpacks it into a temporary directory
+   inside the backup container, starts the application there on a loopback port, signs in,
+   lists the reports and reads the answers of the largest session, then deletes the copy;
+3. removes archives older than 30 days and keeps the directory under 2048 MB;
+4. records the outcome in `backups/status.json`.
 
-```bash
-./algoclimb down
-# Copy the complete backend/data/runtime directory, secrets, .env and working config
-# to your private backup destination while the app is stopped.
-./algoclimb up
+One archive (`algoclimb-backup-<UTC time>.tar.gz`) contains:
+
+| Path | Content |
+| --- | --- |
+| `runtime/algoclimb.db` | SQLite history and accounts, copied with the SQLite backup API through a read-only connection — never a file copy of a database with an open WAL |
+| `runtime/*.json` | Room snapshots and custom questions. They are copied before the database and re-checked afterwards, so the database is never older than a snapshot that refers to it |
+| `config/config.json` | The working config, when one is mounted |
+| `private/*.json` | The private bank and explanations (`BACKUP_INCLUDE_BANK=0` leaves them out) |
+| `manifest.json` | SHA-256 of every file, row counts per table and restore parameters |
+
+Restore parameters list the non-secret environment values (`PUBLIC_URL`, QR settings, paths).
+`TEACHER_KEY` is recorded only as "set / not set"; `.env` and the Google service-account file
+are **not** in the archive — keep a private copy of them yourself.
+Archives contain password hashes, the working config and the private bank: treat them as secrets.
+
+If you mount a custom `config.json` into the application with `docker-compose.override.yml`,
+mount it into the `backup` service as well, otherwise it is not archived.
+
+### Settings
+
+Set these in `.env` and apply with `./algoclimb up`. Empty means the default.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `BACKUP_HOST_DIR` | `./backups` | Host directory for archives; preferably a separate disk |
+| `BACKUP_OFFSITE_DIR` | off | Path inside the container of a mounted independent storage |
+| `BACKUP_RPO_HOURS` | `24` | Recovery point objective: accepted age of the last good copy |
+| `BACKUP_INTERVAL_HOURS` | = RPO | How often an archive is created |
+| `BACKUP_RTO_MINUTES` | `30` | Recovery time objective; a slower drill is reported |
+| `BACKUP_VERIFY_INTERVAL_HOURS` | `24` | How often a new archive goes through the restore drill |
+| `BACKUP_RETENTION_DAYS` | `30` | Archives older than this are deleted |
+| `BACKUP_MAX_MB` | `2048` | Space limit for archives (applies to each storage) |
+| `BACKUP_INCLUDE_BANK` | `1` | `0` excludes the private bank and explanations |
+
+With the defaults at most 24 hours of results can be lost if the disk dies. Lower
+`BACKUP_RPO_HOURS` for a tighter bound; a copy of a small database takes well under a second.
+The last archive that passed a drill is never deleted by retention or the size limit. If the
+limit cannot hold a new archive together with that one, the backup **fails** and says so —
+raise `BACKUP_MAX_MB` or free the disk.
+
+### Independent storage
+
+A copy on the same VPS does not survive the loss of that VPS. Mount storage that lives
+elsewhere (a provider volume, an `sshfs`/`rclone mount` of another machine, preferably an
+encrypted one) on the host and pass it to the service:
+
+```yaml
+# docker-compose.override.yml
+services:
+  backup:
+    volumes:
+      - /mnt/algoclimb-offsite:/app/backups-offsite
 ```
 
-For an online SQLite backup, use SQLite's backup API rather than copying only the `.db`
-file while WAL writes are active. A live snapshot can lag the latest in-memory state.
+```dotenv
+BACKUP_OFFSITE_DIR=/app/backups-offsite
+```
 
-To restore, stop the service, restore the complete saved runtime and private configuration
-with their original permissions, then run `up`. Verify history, the bank and a practice
-session before a class. Test this procedure on an isolated copy first.
+Each finished archive is copied there and re-read to compare checksums; the same retention and
+size limit apply. The directory is never created automatically: a missing mount is reported as
+a failure instead of silently writing to the local disk. Access rights of the remote storage
+itself are your responsibility.
+
+### What the operator sees
+
+```bash
+./algoclimb backup-status          # add --json for a machine-readable form
+```
+
+```text
+AlgoClimb backups: OK
+  Last VERIFIED copy:   2026-12-10T03:00:05Z (7.2 h ago) — algoclimb-backup-20261210T030004Z.tar.gz, restored in 2.1 s
+  Last successful copy: 2026-12-10T03:00:04Z (7.2 h ago) — algoclimb-backup-20261210T030004Z.tar.gz, 48211 bytes
+  Stored: 30 archive(s), 1391844 bytes in /app/backups (limit 2048 MB, retention 30 d)
+  Targets: RPO 24 h, RTO 30 min, drill every 24 h
+```
+
+The command exits with code `1` and prints `ATTENTION REQUIRED` with `PROBLEM:` lines when:
+the last attempt failed (full disk, unavailable or unwritable storage, a size limit that is too
+small, a damaged database copy), an attempt started and never finished, the last good copy is
+older than the RPO, its archive has disappeared, no archive has passed a drill, the last drill
+failed or was slower than the RTO, or the off-site copy failed. The date of the last *verified*
+copy stays visible in every case. The same check is the container healthcheck, so
+`./algoclimb status` shows `algoclimb-backup` as `unhealthy`; point an external monitor at the
+exit code if you want a notification.
+
+A success is recorded only after the archive has been written, flushed, re-read against its
+manifest and moved into place. Partial files are removed on any error.
+
+Other commands: `./algoclimb backup` (create an archive now, for example before a deploy),
+`./algoclimb backup-verify` (drill the newest archive; `--archive <name>` for a specific one),
+`./algoclimb backup-run` (one scheduler pass). Without Docker there is no scheduler process:
+add `./algoclimb backup-run` to cron, for example hourly — it does nothing until a copy is due.
+In that mode archives go to `backend/data/backups` unless `BACKUP_DIR` is set, and the drill
+uses the system temporary directory (`BACKUP_DRILL_DIR` overrides it).
+
+The restore drill reads only the archive. It never opens the production runtime, runs with its
+own environment (no production keys, Google Sheets off) and prints neither application output
+nor credentials. Sign-in is checked with a probe account created inside the temporary copy.
+
+## Recovery
+
+Nothing restores data automatically, and a deploy rollback must not: an older database would
+erase every answer received since the backup. Restore deliberately:
+
+1. Choose the archive — normally the `Last VERIFIED copy` from `./algoclimb backup-status`.
+   If the VPS is lost, take the archive from the independent storage onto a new server prepared
+   as in [First launch](#first-launch) (`.env` and `secrets/` from your private copies).
+2. Stop the application: `./algoclimb down`.
+3. Keep what is there now; do not delete it until the restored service has been checked:
+   `mv backend/data/runtime backend/data/runtime.before-restore`.
+4. Unpack into a private directory and put the runtime in place:
+
+   ```bash
+   umask 077
+   mkdir restore && tar -xzf backups/algoclimb-backup-<time>.tar.gz -C restore
+   mv restore/runtime backend/data/runtime
+   ```
+
+   `restore/config/config.json` and `restore/private/*.json` go back to
+   `backend/config/config.json` and `secrets/` if those were lost too;
+   `restore/manifest.json` lists the environment values the archive was made with.
+5. Start: `./algoclimb up`. Check `/healthz`, sign in to `/workspace`, open a report from the
+   history and run a practice session before a class.
+6. Remove `restore/` and, once satisfied, `backend/data/runtime.before-restore`.
+
+Answers given after the chosen archive was created are not in it; that window is the RPO.
 
 ## Health and limits
 

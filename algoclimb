@@ -9,6 +9,10 @@
 #   ./algoclimb logs      смотреть логи (Ctrl+C — выйти)
 #   ./algoclimb key       показать ключ преподавателя
 #   ./algoclimb status    состояние контейнера
+#   ./algoclimb backup-status   дата последней ПРОВЕРЕННОЙ копии и ошибки (код 1 = проблема)
+#   ./algoclimb backup          сделать резервную копию сейчас
+#   ./algoclimb backup-verify   учебное восстановление последней копии (в изолированном каталоге)
+#   ./algoclimb backup-run      один проход расписания (для cron при запуске без Docker)
 #
 # ВАЖНО: restart НЕ пересобирает образ — код вшит в образ при сборке, поэтому
 # после обновления кода/конфига нужен deploy (pull + rebuild), а не restart.
@@ -128,6 +132,18 @@ down_local() {
   say "Остановлено."
 }
 
+# Резервные копии: в Docker — разовый контейнер сервиса backup (те же тома и
+# настройки, что у планировщика); без Docker — тот же скрипт из venv.
+backup_cmd() {
+  if [ "$ENGINE" = docker ]; then
+    mkdir -p backend/data/runtime
+    $DC run --rm --no-deps -T backup python backend/backup.py "$@"
+  else
+    ensure_venv
+    "$VENV/bin/python" backend/backup.py "$@"
+  fi
+}
+
 CMD="${1:-up}"
 case "$CMD" in
   up)      [ "$ENGINE" = docker ] && up_docker || up_local ;;
@@ -137,5 +153,9 @@ case "$CMD" in
   logs)    [ "$ENGINE" = docker ] && $DC logs -f --tail=100 || { touch algoclimb.out; tail -f algoclimb.out; } ;;
   key)     [ "$ENGINE" = docker ] && key_docker || { grep -a 'КЛЮЧ ПРЕПОДАВАТЕЛЯ' algoclimb.out | tail -1; } ;;
   status)  [ "$ENGINE" = docker ] && $DC ps || { [ -f algoclimb.pid ] && kill -0 "$(cat algoclimb.pid)" 2>/dev/null && say "работает (PID $(cat algoclimb.pid))" || say "остановлено"; } ;;
-  *)       die "Неизвестная команда: $CMD (up|down|restart|deploy|logs|key|status)" ;;
+  backup)        backup_cmd backup ;;
+  backup-verify) shift; backup_cmd verify "$@" ;;
+  backup-run)    backup_cmd run ;;
+  backup-status) shift; backup_cmd status "$@" ;;
+  *)       die "Неизвестная команда: $CMD (up|down|restart|deploy|logs|key|status|backup|backup-verify|backup-run|backup-status)" ;;
 esac

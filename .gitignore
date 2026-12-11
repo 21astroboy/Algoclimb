@@ -20,6 +20,10 @@ backend/config/config.json
 # Данные занятий: БД, логи сессий, кастомные задачи преподавателя
 backend/data/runtime/
 
+# Резервные копии (закрытые архивы с историей и учётными записями)
+backups/
+backend/data/backups/
+
 # Зависимости и системный мусор
 node_modules/
 .DS_Store

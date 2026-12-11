@@ -54,7 +54,7 @@ npm run lint
   export EXPLANATIONS_PATH="$RUNTIME_DIR/explanations.json"
   export CONFIG_PATH="$PWD/backend/config/config.example.json" GSHEETS=0
   cd backend
-  python -m smoke_test && python -m unittest test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank test_workspace
+  python -m smoke_test && python -m unittest test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank test_workspace test_backup
 )
 (cd backend && python -m e2e_test)
 python -m unittest tools.test_reliability
