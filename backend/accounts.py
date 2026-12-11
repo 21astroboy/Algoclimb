@@ -70,6 +70,11 @@ def init():
         ):
             if name not in cols:
                 db._conn.execute(f"ALTER TABLE answers ADD COLUMN {name} {declaration}")
+        # Report read grants: NULL expires_at means no term; legacy rows have no grant time.
+        cols = {r[1] for r in db._conn.execute("PRAGMA table_info(session_readers)")}
+        for name in ("granted_at", "expires_at"):
+            if name not in cols:
+                db._conn.execute(f"ALTER TABLE session_readers ADD COLUMN {name} INTEGER")
 
 
 def audit(actor, action, target):
@@ -142,15 +147,17 @@ def visible_sessions(u, limit=200, offset=0):
     if u["role"] == "admin":
         return db.history_sessions(limit, offset)
     return db._all(
-        "SELECT s.* FROM sessions s WHERE EXISTS (SELECT 1 FROM session_owners o WHERE o.session_id=s.id AND o.owner_id=?) OR EXISTS (SELECT 1 FROM session_readers r WHERE r.session_id=s.id AND r.email=?) ORDER BY s.id DESC LIMIT ? OFFSET ?",
-        (u["id"], u["email"], limit, offset),
+        "SELECT s.* FROM sessions s WHERE EXISTS (SELECT 1 FROM session_owners o WHERE o.session_id=s.id AND o.owner_id=?) OR EXISTS (SELECT 1 FROM session_readers r WHERE r.session_id=s.id AND r.email=? AND (r.expires_at IS NULL OR r.expires_at>?)) ORDER BY s.id DESC LIMIT ? OFFSET ?",
+        (u["id"], u["email"], int(time.time()), limit, offset),
     )
 
 
 def own_session(u, sid):
     owners = db._all("SELECT owner_id FROM session_owners WHERE session_id=?", (sid,))
+    # The grant term is checked on every request; an expired row opens nothing.
     grants = db._all(
-        "SELECT sections FROM session_readers WHERE session_id=? AND email=?", (sid, u["email"])
+        "SELECT sections FROM session_readers WHERE session_id=? AND email=? AND (expires_at IS NULL OR expires_at>?)",
+        (sid, u["email"], int(time.time())),
     )
     owned = bool(owners and owners[0]["owner_id"] == u["id"])
     if u["role"] != "admin" and not owned and not grants:

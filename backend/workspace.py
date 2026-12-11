@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 import accounts as ac
 import catalog
 import db
+import report_access as ra
 from developer_api import read_json as _read_json
 from developer_api import session_info
 from import_bank import validate_tasks
@@ -521,6 +522,7 @@ def register(app, rooms, new_room, teacher_key):
                 "checks": checks,
                 # Read-only report grants can inspect attendance but not decide it.
                 "canReview": bool(owner) and can_review_session(u, sid),
+                "canManageAccess": ra.can_manage(u, sid),
             }
 
         return await asyncio.to_thread(read)
@@ -645,48 +647,35 @@ def register(app, rooms, new_room, teacher_key):
                 "SELECT rowid AS id,email,kind,expires,used FROM account_tokens ORDER BY rowid DESC LIMIT 100"
             ),
             "audit": db._all("SELECT * FROM account_audit ORDER BY id DESC LIMIT 100"),
+            "grants": ra.all_recipients(),
             "sets": db._all("SELECT id,owner_id,section,title,visibility FROM teacher_sets"),
             "keys": db._all(
                 "SELECT id,name,owner_id,expires_at,revoked FROM developer_keys ORDER BY created_at DESC LIMIT 100"
             ),
         }
 
+    @app.get("/api/workspace/sessions/{sid}/access")
+    async def report_access(sid: int, request: Request):
+        u = ac.current(request)
+        ra.require_manager(u, sid)
+        return {"items": ra.recipients(sid), "history": ra.history(sid)}
+
+    # Report owner or administrator; the /admin path is the earlier administrator-only alias.
+    @app.post("/api/workspace/sessions/{sid}/access")
     @app.post("/api/workspace/admin/sessions/{sid}/access")
     async def share_session(sid: int, request: Request):
-        u = ac.current(request, True)
+        legacy = "/admin/" in request.url.path
+        ac.current(request, legacy)
         body = await read_json(request)
+        # Permissions can change while the request body is being read.
+        u = ac.current(request, legacy)
+        ra.require_manager(u, sid)
         address = email(body)
-        if not db.history_session(sid):
-            raise HTTPException(404, "Session not found.")
         if body.get("action") == "revoke":
-            db._exec("DELETE FROM session_readers WHERE session_id=? AND email=?", (sid, address))
+            if not ra.revoke(u, sid, address) and not legacy:
+                raise HTTPException(404, "Report access grant not found.")
         else:
-            permitted = allowed_sections(body)
-            if not permitted:
-                raise HTTPException(400, "Specify the report's subject sections.")
-            meta = db.get_session_metadata(sid) or {}
-            required = meta.get("sections", [])
-            if required and not set(required).issubset(permitted):
-                raise HTTPException(400, "The session contains additional subject sections.")
-            targets = db._all(
-                "SELECT sections FROM users WHERE email=? AND active=1 UNION ALL SELECT sections FROM account_tokens WHERE email=? AND kind='invite' AND used=0 AND expires>?",
-                (address, address, int(time.time())),
-            )
-            if not targets or not any(
-                set(permitted).issubset(json.loads(t["sections"])) for t in targets
-            ):
-                raise HTTPException(
-                    400, "Invite the teacher with the required subject access first."
-                )
-            db._exec(
-                "INSERT INTO session_readers VALUES(?,?,?,?) ON CONFLICT(session_id,email) DO UPDATE SET sections=excluded.sections,granted_by=excluded.granted_by",
-                (sid, address, json.dumps(permitted), u["id"]),
-            )
-        ac.audit(
-            u["id"],
-            "session_read_access_" + ("revoked" if body.get("action") == "revoke" else "granted"),
-            f"{sid}:{address}",
-        )
+            ra.grant(u, sid, address, allowed_sections(body), ra.expiry(body))
         return {"ok": True}
 
     @app.post("/api/workspace/admin/invite")

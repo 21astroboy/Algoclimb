@@ -137,11 +137,8 @@ def register(app, game, teacher_key):
     ):
         u = await require_api(request)
         if u and u["role"] != "admin":
-            rows = await asyncio.to_thread(
-                db._all,
-                "SELECT s.* FROM sessions s WHERE EXISTS (SELECT 1 FROM session_owners o WHERE o.session_id=s.id AND o.owner_id=?) OR EXISTS (SELECT 1 FROM session_readers r WHERE r.session_id=s.id AND r.email=?) ORDER BY s.id DESC",
-                (u["id"], u["email"]),
-            )
+            # Same visibility rule as the workspace (owned + unexpired read grants); -1 = no limit.
+            rows = await asyncio.to_thread(accounts.visible_sessions, u, -1, 0)
             allowed = []
             for row in rows:
                 try:
