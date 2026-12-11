@@ -1462,7 +1462,7 @@ function analyticsView() {
       report.session.title || tx('Session #') + report.session.id,
       ui`${report.session.date} · ${report.questions.length || report.session.question_count || 0} questions · ${reportStudents().length} participants`,
       button(tx('Export CSV'), exportReport) +
-        (me.role === 'admin' ? button(tx('Share report'), shareReport) : '')
+        (report.canManageAccess ? button(tx('Share report'), () => shareReport()) : '')
     ) +
     tabs(
       [
@@ -1802,32 +1802,88 @@ function reportConnections() {
     )
   )}</div>`;
 }
-function shareReport() {
+const ACCESS_STATES = {
+  active: ['Can read', 'correct'],
+  pending: ['Awaiting invitation activation', 'unanswered'],
+  invitation_unavailable: ['Invitation expired or cancelled', 'incorrect'],
+  expired: ['Term ended', 'incorrect'],
+  suspended: ['Account suspended', 'incorrect'],
+  subject_access_revoked: ['No subject access', 'incorrect'],
+};
+function accessState(state) {
+  const [label, tone] = ACCESS_STATES[state] || [state, 'unanswered'];
+  return ui`<span class="pill ${tone}" data-access-state="${esc(state)}">${esc(tx(label))}</span>`;
+}
+function accessWhen(seconds, empty) {
+  return esc(seconds ? new Date(seconds * 1000).toLocaleString() : tx(empty));
+}
+function accessDay(date) {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+function accessGrantCell(g) {
+  return ui`${esc(g.granted_by_name || '—')}<br><small>${accessWhen(g.granted_at, 'Date not recorded')}</small>`;
+}
+function accessRights() {
+  return ui`<div class="access-rights"><strong>Three separate rights</strong><ul><li><strong>Subject access.</strong> Set only by the administrator. It decides which subjects a teacher may open at all; without it a report grant stays closed.</li><li><strong>Report reading.</strong> This list. View-only access to this one report, in the workspace and through the reader's own API key. A reader cannot share it further.</li><li><strong>Room control.</strong> Stays with the room owner and is never granted here.</li></ul></div>`;
+}
+async function shareReport(prefill = {}) {
+  const path = '/sessions/' + report.session.id + '/access';
+  const data = await api(path);
+  const reopen = async (next, message) => {
+    closeModal();
+    await shareReport(next);
+    if (message) toast(message);
+  };
+  const rows = data.items.map((g) =>
+    tr([
+      ui`<strong>${esc(g.name || tx('No account yet'))}</strong><br><small>${esc(g.email)}</small>`,
+      accessGrantCell(g),
+      esc(tx(g.activated ? 'Activated' : 'Not activated')),
+      accessWhen(g.expires_at, 'No end date'),
+      accessState(g.state),
+      ui`<div class="row">${button(tx('Change term'), () => reopen({ email: g.email, sections: g.sections, expires_at: g.expires_at }))}${button(
+        tx('Revoke'),
+        async () => {
+          await api(path, { email: g.email, action: 'revoke' });
+          await reopen({}, tx('Report access revoked.'));
+        }
+      )}</div>`,
+    ])
+  );
+  const log = data.history.map((h) =>
+    tr([
+      accessWhen(h.at, '—'),
+      esc(tx(h.action === 'granted' ? 'Granted' : 'Revoked')),
+      esc(h.email),
+      h.action === 'granted' ? accessWhen(h.expires_at, 'No end date') : '—',
+      esc(h.actor_name || '—'),
+    ])
+  );
   modal(
     tx('Read-only report access'),
-    ui`${input('shareEmail', tx('Teacher email'))}<label>Subject sections in this report</label>${sectionChecks(report.session.sections || [])}<p>For a legacy report, select the sections after checking its question sets. The teacher must already have subject access, or an unused invitation. Session ownership and room controls stay unchanged.</p>${formError()}${button(
+    ui`${accessRights()}<h3>Who can read this report</h3><div id="accessList">${table(
+      [tx('Recipient'), tx('Granted by'), tx('Invitation'), tx('Valid until'), tx('Status'), ''],
+      rows
+    )}</div><h3>Grant or update access</h3>${input('shareEmail', tx('Teacher email'), prefill.email || '', 'email')}<label>Subject sections in this report</label>${sectionChecks(prefill.sections || report.session.sections || [])}<label for="shareUntil">Read access ends on (optional)</label><input id="shareUntil" class="full" type="date" min="${accessDay(new Date())}" value="${prefill.expires_at ? accessDay(new Date(prefill.expires_at * 1000)) : ''}"><p class="muted">Leave the date empty for no end date. Access ends at the end of the chosen day. This term is separate from the 24-hour API key lifetime.</p><p>For a legacy report, select the sections after checking its question sets. The teacher must already have subject access, or an unused invitation. Session ownership and room controls stay unchanged.</p>${formError()}${button(
       tx('Grant view access'),
       () =>
         formTask(async () => {
-          await api('/admin/sessions/' + report.session.id + '/access', {
+          const day = $('shareUntil').value;
+          await api(path, {
             email: $('shareEmail').value,
             sections: readSections(),
+            expires_at: day ? Math.floor(new Date(day + 'T23:59:59').getTime() / 1000) : null,
           });
-          closeModal();
-          toast(tx('Read-only report access granted.'));
+          await reopen({}, tx('Read-only report access granted.'));
         }),
       true
-    )}${button(tx('Revoke view access'), () =>
-      formTask(async () => {
-        await api('/admin/sessions/' + report.session.id + '/access', {
-          email: $('shareEmail').value,
-          action: 'revoke',
-        });
-        closeModal();
-        toast(tx('Report access revoked.'));
-      })
-    )}`
+    )}<details class="access-history"><summary>Grant history</summary>${table(
+      [tx('When'), tx('Action'), tx('Recipient'), tx('Valid until'), tx('By')],
+      log
+    )}</details>`,
+    'report-access'
   );
+  if (prefill.email) $('shareUntil').focus({ preventScroll: true });
 }
 function reportFilename(rule = '') {
   const clean = (value) =>
@@ -2103,6 +2159,28 @@ function adminView() {
             await api('/keys/' + k.id + '/revoke', {});
             await navigate('admin');
           }),
+        ])
+      )
+    )}</div><div class="space"></div><div class="card" id="adminGrants"><h2>Report read grants</h2><p>Reading one report is separate from subject access and from room control. Revoking a row here does not change the teacher's subjects or rooms.</p>${table(
+      [tx('Report'), tx('Recipient'), tx('Granted by'), tx('Valid until'), tx('Status'), ''],
+      (adminData.grants || []).map((g) =>
+        tr([
+          ui`${esc(g.session_title || tx('Session #') + g.session_id)}<br><small>#${esc(g.session_id)}</small>`,
+          ui`<strong>${esc(g.name || tx('No account yet'))}</strong><br><small>${esc(g.email)}</small>`,
+          accessGrantCell(g),
+          accessWhen(g.expires_at, 'No end date'),
+          accessState(g.state),
+          ui`<div class="row">${button(tx('Report'), () => openReport(g.session_id))}${button(
+            tx('Revoke'),
+            async () => {
+              await api('/sessions/' + g.session_id + '/access', {
+                email: g.email,
+                action: 'revoke',
+              });
+              await navigate('admin');
+              toast(tx('Report access revoked.'));
+            }
+          )}</div>`,
         ])
       )
     )}</div><div class="space"></div><div class="card"><h2>Audit log</h2>${table(
