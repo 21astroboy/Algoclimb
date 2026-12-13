@@ -25,15 +25,19 @@ private data. Do not print `.env`, credential files, private bank contents or fu
    Room snapshots use `room-*.json`; `*state*.json` alone misses personal rooms.
 5. If a class is running, build the image without replacing the active container. Deploy a frontend-only
    fix without restart when safe, or coordinate a brief interruption under existing user authorization.
-6. Take a consistent SQLite backup through the SQLite backup API, plus relevant runtime snapshots.
-   A naive copy of an open database may miss WAL data. Store backups privately outside the image/context.
+6. Take a consistent backup with `./algoclimb backup` (`backend/backup.py`: SQLite backup API through a
+   read-only connection plus room snapshots and config, private archive in `./backups`). A naive copy of
+   an open database may miss WAL data. Check `./algoclimb backup-status`: it must show a verified copy and
+   exit 0. The `backup` Compose service does this on a schedule and runs restore drills in a throwaway
+   directory inside its own container; see `docs/deployment.md` (Backups, Recovery).
 7. Record the old commit and image tag so rollback is concrete.
 
 ## Shipping
 
 Normal flow is fast-forward to the verified commit, `docker compose build algoclimb`, then
 `docker compose up -d --no-deps algoclimb`. Avoid `down`: it is unnecessary and broadens the interruption.
-Confirm the runtime and private-bank mounts are unchanged. One Uvicorn worker and wsproto remain required.
+Confirm the runtime and private-bank mounts are unchanged.
+The scheduler is a separate service: `docker compose up -d --no-deps backup` after a rebuild that changes it. One Uvicorn worker and wsproto remain required.
 Do not run migrations by editing live SQLite tables ad hoc unless the task specifically needs a data repair.
 
 If GitHub access on the VPS hangs, a local Git bundle is an alternative:

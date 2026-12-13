@@ -35,7 +35,8 @@ Run backend tests with an absolute temporary runtime path:
   export CONFIG_PATH="$PWD/backend/config/config.example.json" GSHEETS=0
   cd backend
   python -m smoke_test && python -m unittest \
-    test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank test_workspace
+    test_timers test_answers test_teacher_updates test_connection_recovery test_import_bank test_workspace \
+    test_backup
 )
 (cd backend && python -m e2e_test)
 python -m unittest tools.test_reliability
@@ -78,6 +79,8 @@ Run `npm run test:layout` and `node tools/check_workspace.cjs` against the local
 - `test_import_bank`: uploaded bank validity and supported task formats.
 - `test_workspace`: account/room/report isolation, invitations/recovery, attendance, settings and sharing;
   empty selection over HTTP and the teacher socket, mixed subjects and access revoked before Start.
+- `test_backup`: backup API vs WAL, archive privacy, retention/size limit, full disk and unavailable storage
+  never recorded as success, isolated restore drill (sign-in, reports, answers) that leaves the source untouched.
 - `test_connection.cjs`: student connection code under deterministic silent/open/closed socket failures.
 - `test_i18n.cjs`: interface translation boundaries and preservation of interpolated values.
 - `check_library_workflow.cjs`: selection and random sampling with filters, EN/RU and CSV filenames.
