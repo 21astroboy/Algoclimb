@@ -1490,7 +1490,7 @@ function analyticsView() {
 }
 function reportOverview() {
   const correct = report.answers.filter((x) => x.correct).length;
-  return ui`<div class="grid">${metric(tx('Participants'), reportStudents().length, tx('Open student answer matrix'), () => setReportTab('students'))}${metric(tx('Accuracy'), accuracy(correct, report.answers.length), tx('Correct / submitted answers'), () => setReportTab('questions'))}${metric(tx('Reconnections'), report.events.filter((x) => x.kind === 'reconnected').length, tx('Open connection events'), () => setReportTab('connections'))}</div><div class="space"></div><div class="two"><div class="card"><h2>Accuracy by question</h2><p class="muted">Correct / submitted answers · select a bar to inspect the question</p><div class="accuracy-chart"><div class="metric accuracy-bars" style="min-width:${Math.max(240, report.questions.length * 48)}px">${report.questions
+  return ui`<div class="grid">${metric(tx('Participants'), reportStudents().length, tx('Open student answer matrix'), () => setReportTab('students'))}${metric(tx('Accuracy'), accuracy(correct, report.answers.length), tx('Correct / submitted answers'), () => setReportTab('questions'))}${metric(tx('Reconnections'), report.connections ? report.connections.summary.affected : report.events.filter((x) => x.kind === 'reconnected').length, tx('Open connection events'), () => setReportTab('connections'))}</div><div class="space"></div><div class="two"><div class="card"><h2>Accuracy by question</h2><p class="muted">Correct / submitted answers · select a bar to inspect the question</p><div class="accuracy-chart"><div class="metric accuracy-bars" style="min-width:${Math.max(240, report.questions.length * 48)}px">${report.questions
     .map((q, i) => {
       const a = report.answers.filter((x) => x.task_id === q.id);
       const correct = a.filter((x) => x.correct).length;
@@ -1789,8 +1789,60 @@ function reportQuestion() {
     })
   )}</div>`;
 }
+function fmtSeconds(ms) {
+  return ms === null || ms === undefined ? '—' : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s';
+}
+function connectionSummary(c) {
+  const s = c.summary;
+  if (!s.affected) return tx('No connection losses were recorded for participants in this session.');
+  const parts = [`${s.affected} ${tx('participant(s) lost the connection')}`];
+  if (s.returned.length) {
+    const range =
+      s.minRecoveryMs === s.maxRecoveryMs
+        ? fmtSeconds(s.maxRecoveryMs)
+        : fmtSeconds(s.minRecoveryMs) + '–' + fmtSeconds(s.maxRecoveryMs);
+    parts.push(`${s.returned.length} ${tx('returned')} (${range})`);
+  }
+  if (s.notReturned.length) parts.push(`${s.notReturned.length} ${tx('did not return')}`);
+  const unknown = s.unknownCause
+    ? '; ' + tx('the cause of some disconnects is unknown')
+    : '';
+  return parts.join(', ') + unknown + '.';
+}
+function nickList(list) {
+  return list.length ? list.map(esc).join(', ') : '—';
+}
+function reportConnectionHealth() {
+  const c = report.connections;
+  if (!c)
+    return ui`<div class="card"><h2>${tx('Connection diagnostics')}</h2><p class="muted">${tx('This session was saved before connection diagnostics were available.')}</p></div>`;
+  const s = c.summary;
+  const stats = c.stats || [];
+  const avg = (sum, n) => (n ? Math.round(sum / n) : null);
+  const hbN = stats.reduce((a, x) => a + (x.hbN || 0), 0);
+  const ackN = stats.reduce((a, x) => a + (x.ackN || 0), 0);
+  const versions = [...new Set(stats.map((x) => x.appVersion).filter(Boolean))];
+  const redelivered = stats.reduce((a, x) => a + (x.redelivered || 0), 0);
+  const cause = (i) =>
+    i.cause
+      ? esc(i.cause === 'closed' && i.closeCode ? tx('Closed, code ') + i.closeCode : i.cause.replaceAll('_', ' '))
+      : tx('Cause unknown');
+  return ui`<div class="card"><h2>${tx('Connection diagnostics')}</h2><p><strong>${esc(connectionSummary(c))}</strong></p><p class="muted">${tx('A disconnect is an observation. Without a recorded close reason the cause stays unknown; it is not guessed.')}</p><div class="grid">${metric(tx('Returned'), s.returned.length, nickList(s.returned))}${metric(tx('Did not return'), s.notReturned.length, nickList(s.notReturned))}${metric(tx('No answers'), s.noAnswers.length, tx('Stayed connected: ') + nickList(s.noAnswersStayedConnected))}</div><p class="muted">${tx('No answers is shown separately: silence is not a network failure.')}</p><p class="muted">${tx('Heartbeat round trip, mean / worst: ')}${hbN ? esc(avg(stats.reduce((a, x) => a + (x.hbSum || 0), 0), hbN) + ' / ' + Math.max(...stats.map((x) => x.hbMax || 0)) + ' ms') : '—'} · ${tx('Answer acknowledgement, mean / worst: ')}${ackN ? esc(avg(stats.reduce((a, x) => a + (x.ackSum || 0), 0), ackN) + ' / ' + Math.max(...stats.map((x) => x.ackMax || 0)) + ' ms') : '—'} · ${tx('Answers re-sent after reconnecting: ')}${redelivered} · ${tx('App version: ')}${esc(versions.join(', ') || '—')}</p>${table(
+    [tx('Started'), tx('Student'), tx('Recovery'), tx('Observed cause'), tx('Attempts'), tx('Outcome')],
+    c.intervals.map((i) =>
+      tr([
+        esc(i.startedAt),
+        esc(i.nick),
+        esc(i.endedAt ? fmtSeconds(i.recoveryMs) : '—'),
+        cause(i),
+        esc(i.attempts + (i.flaps ? ' (+' + i.flaps + ' ' + tx('brief drops') + ')' : '')),
+        esc(i.endedAt ? tx('Returned') : tx('Did not return')),
+      ])
+    )
+  )}</div><div class="space"></div>`;
+}
 function reportConnections() {
-  return ui`<div class="card"><h2>Connection & classroom events</h2><p><strong>${tabLeaveCount()} tab leaves recorded</strong></p><p>Tab leaves are recorded when a student hides the page while a question is displayed and connected. They do not prove cheating. Offline exits, lobby and finished screens are not counted.</p><p>A disconnect event records an observation; it does not establish the cause. Older sessions may not contain connection events.</p>${table(
+  return ui`${reportConnectionHealth()}<div class="card"><h2>Connection & classroom events</h2><p><strong>${tabLeaveCount()} tab leaves recorded</strong></p><p>Tab leaves are recorded when a student hides the page while a question is displayed and connected. They do not prove cheating. Offline exits, lobby and finished screens are not counted.</p><p>A disconnect event records an observation; it does not establish the cause. Older sessions may not contain connection events.</p>${table(
     [tx('Time'), tx('Student'), tx('Event'), ''],
     report.events.map((e) =>
       tr([

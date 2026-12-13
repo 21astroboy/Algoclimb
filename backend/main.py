@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import random
+import re
 import secrets
 import socket
 import time
@@ -156,6 +157,16 @@ def cached_local_ips():
     if _LOCAL_IPS_CACHE is None:
         _LOCAL_IPS_CACHE = local_ips()
     return _LOCAL_IPS_CACHE
+
+
+APP_VERSION_RE = re.compile(r"[A-Za-z0-9._-]{1,32}")
+DIAG_MAX_MS = 600_000
+
+
+def clamp_int(value, low, high):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        return low
+    return max(low, min(high, int(value)))
 
 
 def now_ms():
@@ -333,6 +344,10 @@ class Game:
                 s["disconnectedAt"] = restored_at
                 by_nick[nick] = s
             self.by_nick = by_nick
+            if self.session.get("status") == "running":
+                # A restart is the one cause we genuinely know; students are mid-outage.
+                for s in by_nick.values():
+                    self.open_outage(s, cause="server_restart")
             self.order = data.get("order") or []
             self.round = data.get("round", -1)
             self.round_deadline = data.get("round_deadline", 0)
@@ -479,11 +494,64 @@ class Game:
             if ws not in self.teachers:
                 self.drop_student_socket(ws, "send_failed")
 
-    def _mark_left(self, s):
+    def _mark_left(self, s, ws=None, cause=None):
         # Студент остался без единого живого сокета — запоминаем момент, чтобы
         # несколько секунд не закрывать раунд без него (см. maybe_end_round).
         if not any(st is s for st in self.students.values()):
             s["disconnectedAt"] = now_ms()
+            if cause != "replaced":
+                self.open_outage(s, ws, cause)
+
+    def diagnostics_enabled(self):
+        return bool(self.session.get("id")) and not self.session.get("test")
+
+    def open_outage(self, s, ws=None, cause=None, close_code=None):
+        """Record the start of an outage. Only observed facts are stored; no cause = unknown."""
+        if not self.diagnostics_enabled() or self.session["status"] != "running" or s.get("kicked"):
+            return
+        scope = getattr(ws, "scope", None)
+        if close_code is None and isinstance(scope, dict):
+            close_code = scope.get("close_code")
+        if cause is None and isinstance(close_code, int):
+            cause = "closed"
+        self.flush_diag(s)
+        db.open_connection_interval(self.session["id"], s["nick"], cause, close_code)
+
+    def flush_diag(self, s):
+        diag = s.get("diag")
+        if diag and self.diagnostics_enabled():
+            db.save_connection_stats(self.session["id"], s["nick"], diag)
+
+    @staticmethod
+    def diag_of(s):
+        return s.setdefault(
+            "diag",
+            {
+                "version": None,
+                "hbN": 0,
+                "hbSum": 0,
+                "hbMax": 0,
+                "ackN": 0,
+                "ackSum": 0,
+                "ackMax": 0,
+                "redelivered": 0,
+            },
+        )
+
+    def note_client_diag(self, s, raw):
+        """Merge bounded latency aggregates reported by the client ping (never trusted blindly)."""
+        if not isinstance(raw, dict):
+            return
+        diag = self.diag_of(s)
+        for prefix in ("hb", "ack"):
+            n = clamp_int(raw.get(prefix + "N"), 0, 200)
+            if not n:
+                continue
+            diag[prefix + "N"] += n
+            diag[prefix + "Sum"] += clamp_int(raw.get(prefix + "Sum"), 0, 200 * DIAG_MAX_MS)
+            diag[prefix + "Max"] = max(
+                diag[prefix + "Max"], clamp_int(raw.get(prefix + "Max"), 0, DIAG_MAX_MS)
+            )
 
     def drop_student_socket(self, ws, reason, notice=None):
         # Отцепляем сокет от игры немедленно (рассылки и подсчёт «онлайн» его
@@ -497,7 +565,7 @@ class Game:
         s = self.students.pop(ws, None)
         if s is not None:
             self.log_connection_for(ws, s, "dropped", reason=reason)
-            self._mark_left(s)
+            self._mark_left(s, ws, reason if reason in (*db.CONN_CAUSES, "replaced") else None)
             self.mark_teacher_dirty()
         if not hasattr(ws, "close"):
             return
@@ -991,6 +1059,8 @@ class Game:
     async def finish_game(self):
         ranked = self.leaderboard()
         if not self.session["test"]:
+            for s in self.by_nick.values():
+                self.flush_diag(s)
             db.finish_session(self.session["id"], ranked)
         self.session["status"] = "finished"
         self.session["finishedAt"] = int(time.time())
@@ -1169,10 +1239,26 @@ class Game:
             ):
                 recovery = "unspecified"
             self.log_connection(ws, "reconnected" if is_reconnect else "joined", recovery=recovery)
+            version = msg.get("appVersion")
+            version = (
+                version if isinstance(version, str) and APP_VERSION_RE.fullmatch(version) else None
+            )
+            diag = self.diag_of(s)
+            if version:
+                diag["version"] = version
             if self.session.get("id") and not self.session["test"]:
                 db.record_event(
                     self.session["id"], s["nick"], "reconnected" if is_reconnect else "joined"
                 )
+                if is_reconnect and self.session["status"] == "running":
+                    db.close_connection_interval(
+                        self.session["id"],
+                        s["nick"],
+                        recovery if recovery != "unspecified" else None,
+                        version,
+                        clamp_int(msg.get("attempt"), 0, 1000),
+                        clamp_int(msg.get("outageMs"), 0, 3_600_000),
+                    )
             await self.send(
                 ws,
                 {
@@ -1198,7 +1284,7 @@ class Game:
             return
 
         s = self.students.get(ws)
-        if not s or s["kicked"]:
+        if not s or s.get("kicked"):
             return
 
         if msg.get("type") == "answer":
@@ -1207,6 +1293,9 @@ class Game:
             task = self.order[self.round]
             if not task or task["id"] != msg.get("taskId"):
                 return
+            if clamp_int(msg.get("attempt"), 0, 1000) > 1:
+                # The client re-sent an unacknowledged answer after reconnecting.
+                self.diag_of(s)["redelivered"] += 1
             if s["nick"] in self.round_answered:
                 return
             now = int(time.time() * 1000)
@@ -1359,7 +1448,7 @@ class Game:
         if s is not None:
             if self.session.get("id") and not self.session["test"]:
                 db.record_event(self.session["id"], s["nick"], "disconnected")
-            self._mark_left(s)
+            self._mark_left(s, ws, getattr(ws, "scope", {}).get("close_cause"))
             if self.session["status"] == "running" and not self.intermission:
                 # Если остальные уже ответили, раунд закроется после окна ожидания.
                 await self.maybe_end_round()
@@ -2194,13 +2283,19 @@ async def student_ws(ws: WebSocket):
                 continue
             if msg.get("type") == "ping":
                 # Heartbeat does not wait for the game lock or touch SQLite.
+                student = game.students.get(ws)
+                if student is not None and "diag" in msg:
+                    game.note_client_diag(student, msg["diag"])
                 await game.send(ws, {"type": "pong"})
                 continue
             async with game.lock:
                 await game.handle_student(ws, msg, ip)
     except WebSocketDisconnect as exc:
+        ws.scope["close_code"] = exc.code
+        ws.scope["close_cause"] = "closed"
         game.log_connection(ws, "closed", code=exc.code)
     except Exception as exc:
+        ws.scope["close_cause"] = "socket_error"
         game.log_connection(ws, "socket_error", error=type(exc).__name__)
     finally:
         async with game.lock:
