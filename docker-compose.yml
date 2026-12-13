@@ -51,6 +51,57 @@ services:
       # autoheal перезапускает контейнеры с этой меткой, когда они unhealthy.
       - autoheal=true
 
+  # Резервные копии и учебное восстановление (см. docs/deployment.md, «Backups»).
+  # Отдельный процесс из того же образа: по расписанию снимает копию SQLite через
+  # backup API вместе со снимками комнат и конфигурацией, следит за сроком хранения
+  # и лимитом места, а затем разворачивает архив во временном каталоге ВНУТРИ этого
+  # контейнера и проверяет вход, список отчётов и чтение ответов.
+  # Состояние: ./algoclimb backup-status (или `docker compose ps` — unhealthy = проблема).
+  backup:
+    build: .
+    container_name: algoclimb-backup
+    command: ["python", "backend/backup.py", "daemon"]
+    environment:
+      - BACKUP_DIR=/app/backups
+      # Независимое хранилище: путь ВНУТРИ контейнера; сам том подключается через
+      # docker-compose.override.yml (пример в docs/deployment.md). Пусто — выключено.
+      - BACKUP_OFFSITE_DIR=${BACKUP_OFFSITE_DIR:-}
+      # Цели и политика хранения; пусто — значения по умолчанию из backend/backup.py.
+      - BACKUP_RPO_HOURS=${BACKUP_RPO_HOURS:-}
+      - BACKUP_RTO_MINUTES=${BACKUP_RTO_MINUTES:-}
+      - BACKUP_INTERVAL_HOURS=${BACKUP_INTERVAL_HOURS:-}
+      - BACKUP_VERIFY_INTERVAL_HOURS=${BACKUP_VERIFY_INTERVAL_HOURS:-}
+      - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-}
+      - BACKUP_MAX_MB=${BACKUP_MAX_MB:-}
+      - BACKUP_INCLUDE_BANK=${BACKUP_INCLUDE_BANK:-}
+      # Параметры приложения: несекретные значения записываются в манифест архива
+      # как «параметры восстановления»; для TEACHER_KEY — только факт, что он задан.
+      - PUBLIC_URL=${PUBLIC_URL:-}
+      - HOST_IP=${HOST_IP:-}
+      - TEACHER_KEY=${TEACHER_KEY:-}
+      - QR_ROTATION=${QR_ROTATION:-}
+      - QR_INTERVAL=${QR_INTERVAL:-}
+      - DOCS=${DOCS:-}
+      - GSHEETS=${GSHEETS:-}
+      - TASK_BANK_PATH=${TASK_BANK_PATH:-/app/secrets/task-bank.json}
+      - EXPLANATIONS_PATH=${EXPLANATIONS_PATH:-/app/secrets/explanations.json}
+    volumes:
+      # Тот же runtime, что у приложения. База открывается только на чтение
+      # (mode=ro), но том нельзя монтировать :ro — читателю SQLite в режиме WAL
+      # нужен общий файл -shm. Больше ничего в runtime этот сервис не пишет.
+      - ./backend/data/runtime:/app/backend/data/runtime
+      - ./secrets:/app/secrets:ro
+      # Закрытый каталог архивов на хосте (права 700/600 выставляет сам сервис).
+      - ${BACKUP_HOST_DIR:-./backups}:/app/backups
+    restart: unless-stopped
+    healthcheck:
+      # Ненулевой код = нет свежей/проверенной копии или последняя попытка упала.
+      test: ["CMD", "python", "backend/backup.py", "status", "--quiet"]
+      interval: 5m
+      timeout: 30s
+      retries: 1
+      start_period: 10m
+
   # Сторож: перезапускает unhealthy-контейнеры (сам Docker этого не делает —
   # restart:unless-stopped реагирует только на упавший процесс, не на зависший).
   # Следит лишь за контейнерами с меткой autoheal=true.

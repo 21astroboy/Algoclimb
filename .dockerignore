@@ -10,6 +10,8 @@ backend/data/explanations.json
 
 node_modules
 backend/data/runtime
+backend/data/backups
+backups
 .git
 __pycache__
 **/__pycache__
