@@ -80,7 +80,9 @@ teacher key. An expired, revoked or incorrect API token returns 401. Missing
 sessions return 404. Invalid request parameters return 422.
 
 New sessions record their title, question list, source and subject/set selection
-at creation. Historical sessions have `provenance: inferred_from_answered_questions`
+at creation. `source` is `library`, `upload` (one-session bank) or `snapshot`
+(an exact repeat; `repeat_of` is the source session ID and `origin` the original
+source). `checker` is the grading-rules version the session was run with. Historical sessions have `provenance: inferred_from_answered_questions`
 when metadata can be reconstructed from question IDs, or `unavailable` when there
 are no recorded answers. Inference uses the current bank and can cover only the
 questions that received answers. `question_count` for inferred entries is therefore

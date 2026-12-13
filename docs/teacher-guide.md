@@ -213,7 +213,12 @@ For grading, open **Leaderboard** and select **Eligible for grading**. The eligi
 
 The filtered export excludes `needs review` until manually confirmed. The filename includes the session title, group/stream when available, session date, ID and export scope (`all`, `grading-manual` or `grading-manual-or-zone`). For example, `algoclimb_Graphs Stream 2_group-2_2026-11-28_44_all.csv`. Legacy sessions may lack complete question snapshots or answer text; reports only show data actually retained.
 
-**Repeat** selects questions still available in your library and opens preparation for a new room. It does not resume the previous game. Check the selected count and composition before repeating: unavailable questions are omitted. Reupload temporary banks, or choose another set, if the original questions are missing or no longer permitted.
+**Repeat** first shows what the session consisted of: its source (question library or one-session JSON bank), every recorded question with its recorded version, and whether that question is the same, changed or missing in your library now. It does not resume the previous game. Two options are offered separately:
+
+- **Exact repeat of the saved snapshot** starts the questions, answer keys and generated data exactly as they were shown, even if the library has since changed or the questions were deleted. A new room and a new session are created, the original report stays unchanged, and the new results are saved separately. A one-session bank is taken from the snapshot and is not added to any library. Open the lobby and start within one hour.
+- **Current library version** selects the questions that are still in your library, in their current version. The dialog says how many changed after the session and how many are missing and will be left out. This is not an exact repeat.
+
+An exact repeat is available only to the teacher who ran the session; access to a shared report is read-only and does not let you launch its questions. If an exact repeat is not possible — a legacy session without a snapshot, an incomplete snapshot, changed grading rules, lost subject access or a set that is no longer shared with you — the dialog states the reason and what to do next. If none of the questions is in your library either, upload the bank again or choose another set.
 
 ## API keys
 
