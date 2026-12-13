@@ -1396,8 +1396,33 @@ button.active:not(:disabled):active {
   color: #58708f;
   font-size: 13px;
 }
+/* Personal question editor */
+.modal.task-editor {
+  width: min(1100px, 100%);
+}
+.editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+}
+.editor-grid textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.preview-options {
+  padding-left: 22px;
+}
 @media (max-width: 700px) {
   .repeat-plan .table {
     min-width: 560px;
   }
 }
+@media (max-width: 800px) {
+  .editor-grid {
+    grid-template-columns: 1fr;
+  }
+  .modal.task-editor {
+    padding: 20px;
+  }
+}
+
