@@ -19,6 +19,7 @@ let me,
   rooms = [],
   requests = [],
   keys = [],
+  mySets = [],
   adminData;
 let room,
   socket,
@@ -291,6 +292,7 @@ async function navigate(p, remember = true) {
   if (p === 'sessions' || p === 'home' || p === 'analytics') {
     [history, rooms] = await Promise.all([api('/sessions'), api('/rooms')]);
   }
+  if (p === 'library') mySets = await api('/sets').catch(() => []);
   if (p === 'keys') keys = await api('/keys');
   if (p === 'requests') requests = await api('/requests');
   if (p === 'admin') {
@@ -458,7 +460,7 @@ function libraryView() {
     heading(
       tx('Question library'),
       tx('Subject → question set → questions. Topics removed.'),
-      button(tx('Upload JSON'), upload)
+      button(tx('New personal set'), newSet) + button(tx('Upload JSON'), upload)
     ) +
     ui`<div class="toolbar">${button(
       tx('All subjects'),
@@ -563,7 +565,7 @@ function libraryView() {
             ),
         ])
       )
-    )}</div><div class="space"></div><div class="card"><div class="heading"><h2 id="selectionCount" aria-live="polite">Questions · ${picked.size} selected</h2></div><div class="toolbar"><span>${visible.length} matching questions</span><label for="randomCount">Random sample size</label><input id="randomCount" type="number" min="1" max="500" step="1" value="${randomSampleSize}">${button(tx('Preview random sample'), previewRandomSample)}</div>${table(
+    )}</div><div class="space"></div>${personalSets()}<div class="space"></div><div class="card"><div class="heading"><h2 id="selectionCount" aria-live="polite">Questions · ${picked.size} selected</h2></div><div class="toolbar"><span>${visible.length} matching questions</span><label for="randomCount">Random sample size</label><input id="randomCount" type="number" min="1" max="500" step="1" value="${randomSampleSize}">${button(tx('Preview random sample'), previewRandomSample)}</div>${table(
       [tx('Select'), tx('Question'), tx('Type'), tx('Level'), ''],
       visible.map((t) =>
         tr([
@@ -910,6 +912,372 @@ async function configure(selection) {
       $('formError').hidden = true;
     }
   });
+}
+const TYPE_NAMES = [
+  ['choice', 'Multiple choice'],
+  ['graph', 'Build graph'],
+  ['order', 'Traversal / ordering'],
+  ['sort', 'Sorting'],
+  ['blank', 'Fill blanks'],
+];
+const GRAPH_KINDS = [
+  'anyCycle',
+  'anyPath',
+  'anyTree',
+  'anyComplete',
+  'anyCompleteBipartite',
+  'anyComponents',
+  'anyBinaryTree',
+  'anyCycleChord',
+  'anyEulerian',
+  'anyStar',
+  'anyForest',
+  'anyRegular',
+];
+let editorSet = null;
+let editorTask = null;
+function personalSets() {
+  const own = mySets.filter((x) => x.editable || x.visibility === 'personal');
+  const shared = mySets.filter((x) => !own.includes(x));
+  const rows = [...own, ...shared].map((x) =>
+    tr([
+      ui`<b>${esc(x.title)}</b><br><small>${esc(x.id)}</small>`,
+      esc(tx(catalog.sections[x.section] || x.section)),
+      esc(tx(x.visibility === 'shared' ? 'Published for teachers' : 'Personal draft')),
+      ui`${x.active} ${esc(tx('active'))} · ${x.archived} ${esc(tx('archived'))} · v${x.revision}`,
+      x.editable
+        ? button(tx('Edit questions'), () => openSetEditor(x.id))
+        : button(tx('Duplicate as personal draft'), () => duplicateSet(x)),
+    ])
+  );
+  return ui`<div class="card" id="personalSets"><h2>My personal sets</h2><p class="muted">${esc(tx('Drafts are visible only to you. Publishing for all teachers needs administrator approval; published sets become read-only.'))}</p>${table(
+    [tx('Set'), tx('Subject'), tx('Visibility'), tx('Questions'), ''],
+    rows
+  )}</div>`;
+}
+async function refreshSets() {
+  [mySets] = await Promise.all([api('/sets'), refreshCatalog()]);
+}
+async function newSet() {
+  modal(
+    tx('New personal set'),
+    ui`${input('setTitle', tx('Set / session title'))}${field('setSubject', tx('Subject'), subjectOptions(), section || subjectOptions()[0]?.[0])}${formError()}${button(
+      tx('Create set'),
+      () =>
+        formTask(async () => {
+          const r = await api('/sets', {
+            title: $('setTitle').value,
+            section: $('setSubject').value,
+          });
+          await refreshSets();
+          closeModal();
+          render();
+          await openSetEditor(r.set_id);
+        }),
+      true
+    )}`
+  );
+}
+async function duplicateSet(x) {
+  const r = await api('/sets/' + encodeURIComponent(x.id) + '/duplicate', {});
+  await refreshSets();
+  render();
+  toast(fill('{n} questions copied to a personal draft.', r.count));
+}
+async function openSetEditor(id) {
+  editorSet = await api('/sets/' + encodeURIComponent(id));
+  drawSetEditor();
+}
+function drawSetEditor() {
+  const set = editorSet;
+  const lock = !set.editable;
+  modal(
+    set.title,
+    ui`<p class="muted">${esc(tx(catalog.sections[set.section] || set.section))} · ${esc(tx(set.visibility === 'shared' ? 'Published for teachers' : 'Personal draft'))} · v${set.revision}</p>${
+      set.publishPending
+        ? ui`<p class="error">${esc(tx('A publication request for this set is pending. Wait for the decision.'))}</p>`
+        : ''
+    }${table(
+      [tx('Question'), tx('Type'), tx('Version'), ''],
+      set.tasks.map((t) =>
+        tr([
+          ui`${esc(t.title)}${t.archived ? ui` <span class="pill unanswered">${esc(tx('archived'))}</span>` : ''}`,
+          esc(tx(TYPE_NAMES.find((x) => x[0] === t.type)?.[1] || t.type)),
+          'v' + (t.version || 1),
+          lock
+            ? ''
+            : t.archived
+              ? button(tx('Restore'), () => archiveTask(t, false))
+              : button(tx('Edit'), () => openTaskForm(t)) +
+                button(tx('Archive'), () => confirmArchive(t)),
+        ])
+      )
+    )}<div class="space"></div>${
+      lock
+        ? ''
+        : button(tx('Add question'), () => openTaskForm(null), true) +
+          button(tx('Request publication'), requestPublication)
+    }`,
+    'task-editor'
+  );
+}
+function confirmArchive(t) {
+  modal(
+    tx('Archive this question?'),
+    ui`<p>${esc(t.title)}</p><p>${esc(tx('It disappears from new session selection. Past sessions and reports keep the version that was used.'))}</p>${button(
+      tx('Archive'),
+      () => archiveTask(t, true),
+      true
+    )}`,
+    'task-editor'
+  );
+}
+async function archiveTask(t, archived) {
+  try {
+    await api(
+      '/sets/' +
+        encodeURIComponent(editorSet.id) +
+        '/tasks/' +
+        encodeURIComponent(t.id) +
+        '/archive',
+      { base_version: t.version || 1, archived }
+    );
+  } catch (e) {
+    await reloadEditor();
+    throw e;
+  }
+  await reloadEditor();
+  toast(tx(archived ? 'Question archived.' : 'Question restored.'));
+}
+async function reloadEditor() {
+  closeModal();
+  await refreshSets();
+  render();
+  await openSetEditor(editorSet.id);
+}
+async function requestPublication() {
+  modal(
+    tx('Request publication'),
+    ui`<p>${esc(tx('The administrator reviews the set as it is now. It stays locked while the request is pending and becomes read-only when approved.'))}</p><label for="publishMessage">${esc(tx('Message'))}</label><textarea id="publishMessage" class="full" rows="3"></textarea>${formError()}${button(
+      tx('Send request'),
+      () =>
+        formTask(async () => {
+          await api('/requests', {
+            kind: 'publish',
+            set_id: editorSet.id,
+            message: $('publishMessage').value,
+          });
+          closeModal();
+          await refreshSets();
+          render();
+          toast(tx('Publication request sent.'));
+        }),
+      true
+    )}`
+  );
+}
+const lines = (v) =>
+  String(v || '')
+    .split('\n')
+    .map((x) => x.trim())
+    .filter(Boolean);
+const words = (v) =>
+  String(v || '')
+    .split(/[\s,]+/)
+    .filter(Boolean);
+function parseEdges(v, weighted) {
+  return lines(v).map((line) => {
+    const p = line.split(/\s+/);
+    return weighted && p.length > 2 ? [p[0], p[1], Number(p[2])] : p.slice(0, 2).concat(p.slice(2));
+  });
+}
+const edgeText = (edges) => (edges || []).map((e) => e.join(' ')).join('\n');
+function formValue(id) {
+  return $(id) ? $(id).value : '';
+}
+// Collects the form into the same JSON format that the importer and the bank use.
+function taskFromForm() {
+  const type = formValue('taskType');
+  const task = {
+    type,
+    title: formValue('taskTitle').trim(),
+    prompt: formValue('taskPrompt').trim(),
+    level: Number(formValue('taskLevel')),
+  };
+  if (formValue('taskHint').trim()) task.hint = formValue('taskHint').trim();
+  if (type === 'choice') {
+    task.options = lines(formValue('choiceOptions'));
+    task.answer = Number(formValue('choiceAnswer')) - 1;
+  } else if (type === 'graph') {
+    task.nodes = words(formValue('graphNodes'));
+    const mode = formValue('graphMode');
+    if (mode === 'required') task.requiredEdges = parseEdges(formValue('graphEdges'), false);
+    else if (mode === 'weighted') {
+      task.weighted = true;
+      task.refEdges = parseEdges(formValue('graphEdges'), true);
+    } else {
+      task.graphKind = formValue('graphKind');
+      if (formValue('graphArg')) task.graphArg = Number(formValue('graphArg'));
+      task.example = parseEdges(formValue('graphExample'), false);
+    }
+  } else if (type === 'order') {
+    task.nodes = words(formValue('orderNodes'));
+    task.edges = parseEdges(formValue('orderEdges'), false);
+    task.start = formValue('orderStart').trim();
+    task.mode = formValue('orderMode');
+  } else if (type === 'sort') {
+    task.array = words(formValue('sortArray')).map(Number);
+    task.algo = formValue('sortAlgo');
+    task.steps = Number(formValue('sortSteps'));
+  } else if (type === 'blank') {
+    task.template = formValue('blankTemplate');
+    task.blanks = lines(formValue('blankAnswers')).map((line) => {
+      const [answer, alts, options] = line.split('|').map((x) => x.trim());
+      const blank = { answer };
+      const a = (alts || '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean);
+      const o = (options || '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean);
+      if (a.length) blank.alts = a;
+      if (o.length) blank.options = o;
+      return blank;
+    });
+  }
+  return task;
+}
+function typeFields(t, type) {
+  const g = t.weighted
+    ? 'weighted'
+    : t.requiredEdges
+      ? 'required'
+      : t.graphKind
+        ? 'property'
+        : 'required';
+  if (type === 'choice')
+    return ui`<label for="choiceOptions">${esc(tx('Options, one per line'))}</label><textarea id="choiceOptions" class="full" rows="4">${esc((t.options || []).join('\n'))}</textarea>${input('choiceAnswer', tx('Correct option number (1 = first)'), (t.answer ?? 0) + 1, 'number')}`;
+  if (type === 'graph')
+    return ui`${input('graphNodes', tx('Vertices, separated by spaces'), (t.nodes || []).join(' '))}${field(
+      'graphMode',
+      tx('Answer mode'),
+      [
+        ['required', tx('Exact edges')],
+        ['weighted', tx('Minimum spanning tree (weighted)')],
+        ['property', tx('Any graph with a property')],
+      ],
+      g
+    )}<label for="graphEdges">${esc(tx('Edges for exact/weighted modes: "A B" or "A B 3" per line'))}</label><textarea id="graphEdges" class="full" rows="4">${esc(edgeText(t.weighted ? t.refEdges : t.requiredEdges))}</textarea>${field(
+      'graphKind',
+      tx('Property'),
+      GRAPH_KINDS.map((k) => [k, k]),
+      t.graphKind || GRAPH_KINDS[0]
+    )}<label for="graphArg">${esc(tx('Property number (components, forest or regular degree)'))}</label><input id="graphArg" class="full" type="number" value="${esc(t.graphArg ?? '')}"><label for="graphExample">${esc(tx('Example edges satisfying the property (checked on save)'))}</label><textarea id="graphExample" class="full" rows="3">${esc(edgeText(t.example))}</textarea>`;
+  if (type === 'order')
+    return ui`${input('orderNodes', tx('Vertices, separated by spaces'), (t.nodes || []).join(' '))}<label for="orderEdges">${esc(tx('Edges, "A B" per line'))}</label><textarea id="orderEdges" class="full" rows="4">${esc(edgeText(t.edges))}</textarea>${input('orderStart', tx('Start vertex'), t.start || '')}${field(
+      'orderMode',
+      tx('Traversal'),
+      [
+        ['bfs', 'BFS'],
+        ['dfs', 'DFS'],
+      ],
+      t.mode || 'bfs'
+    )}`;
+  if (type === 'sort')
+    return ui`${input('sortArray', tx('Numbers, separated by spaces'), (t.array || []).join(' '))}${field(
+      'sortAlgo',
+      tx('Algorithm'),
+      [
+        ['bubble', tx('Bubble sort')],
+        ['insertion', tx('Insertion sort')],
+      ],
+      t.algo || 'bubble'
+    )}${input('sortSteps', tx('Steps shown to the student'), t.steps ?? 1, 'number')}`;
+  return ui`<label for="blankTemplate">${esc(tx('Text with ___ for each blank'))}</label><textarea id="blankTemplate" class="full" rows="3">${esc(t.template || '')}</textarea><label for="blankAnswers">${esc(tx('One line per blank: answer | alternative, alternative | dropdown option, option'))}</label><textarea id="blankAnswers" class="full" rows="4">${esc(
+    (t.blanks || [])
+      .map((b) =>
+        [b.answer, (b.alts || []).join(', '), (b.options || []).join(', ')]
+          .join(' | ')
+          .replace(/( \| )+$/, '')
+      )
+      .join('\n')
+  )}</textarea>`;
+}
+function drawTypeFields(t) {
+  $('typeFields').innerHTML = typeFields(t, $('taskType').value);
+}
+function openTaskForm(task) {
+  editorTask = task;
+  const t = task || { type: 'choice', level: 1 };
+  modal(
+    tx(task ? 'Edit question' : 'New question'),
+    ui`<div class="editor-grid"><div>${field(
+      'taskType',
+      tx('Question type'),
+      TYPE_NAMES.map(([v, n]) => [v, tx(n)]),
+      t.type
+    )}${input('taskTitle', tx('Title'), t.title || '')}<label for="taskPrompt">${esc(tx('Question text'))}</label><textarea id="taskPrompt" class="full" rows="4" required>${esc(t.prompt || '')}</textarea>${field(
+      'taskLevel',
+      tx('Difficulty'),
+      [
+        ['1', tx('Level 1')],
+        ['2', tx('Level 2')],
+        ['3', tx('Level 3')],
+      ],
+      String(t.level || 1)
+    )}<label for="taskHint">${esc(tx('Hint (optional)'))}</label><input id="taskHint" class="full" value="${esc(t.hint || '')}"><div id="typeFields">${typeFields(t, t.type)}</div></div><div><div id="taskPreview" class="card" aria-live="polite"><p class="muted">${esc(tx('Check the question to see what students will see and to verify the answer key.'))}</p></div></div></div>${formError()}<div class="row">${button(tx('Check & preview'), () => formTask(checkTask))}${button(tx('Save question'), () => formTask(saveTask), true)}</div>`,
+    'task-editor'
+  );
+  $('taskType').addEventListener('change', () => drawTypeFields({}));
+}
+function previewHtml(r) {
+  const s = r.student;
+  let body = '';
+  if (s.type === 'choice')
+    body = ui`<ol class="preview-options">${s.options.map((o) => ui`<li>${esc(o)}</li>`).join('')}</ol>`;
+  else if (s.type === 'graph')
+    body = ui`<p>${esc(tx('Vertices'))}: <b>${esc(s.nodes.join(', '))}</b></p>${s.weighted ? ui`<p>${esc(tx('Weighted edges'))}: ${esc(s.refEdges.map((e) => e.join('–')).join(', '))}</p>` : ''}<p class="muted">${esc(tx('The student draws the graph on these vertices.'))}</p>`;
+  else if (s.type === 'order')
+    body = ui`<p>${esc(s.mode.toUpperCase())} · ${esc(tx('start'))} <b>${esc(s.start)}</b></p><p>${esc(tx('Edges'))}: ${esc(s.edges.map((e) => e.join('–')).join(', '))}</p>`;
+  else if (s.type === 'sort')
+    body = ui`<p>${esc(s.array.join(', '))}</p><p>${esc(tx(s.algo === 'insertion' ? 'Insertion sort' : 'Bubble sort'))} · ${s.steps}</p>`;
+  else {
+    let i = 0;
+    body = ui`<p class="blank-preview">${esc(s.template).replaceAll('___', () => {
+      const b = s.blanks[i++] || {};
+      return b.options
+        ? ui`<select disabled>${b.options.map((o) => ui`<option>${esc(o)}</option>`).join('')}</select>`
+        : '<input disabled size="8">';
+    })}</p>`;
+  }
+  return ui`<h3>${esc(s.title)}</h3><p>${esc(s.prompt)}</p>${body}<div class="answerbox correct"><small>${esc(tx('Answer key (teacher only)'))}</small><p>${esc(r.answer)}</p></div><p class="pill correct">${esc(tx('Reference answer accepted by the grader'))}</p>`;
+}
+async function checkTask() {
+  const r = await api('/tasks/check', { task: taskFromForm() });
+  $('formError').hidden = true;
+  $('taskPreview').innerHTML = previewHtml(r);
+}
+async function saveTask() {
+  const task = taskFromForm();
+  const base = '/sets/' + encodeURIComponent(editorSet.id) + '/tasks';
+  try {
+    await api(
+      editorTask ? base + '/' + encodeURIComponent(editorTask.id) : base,
+      editorTask ? { task, base_version: editorTask.version || 1 } : { task }
+    );
+  } catch (e) {
+    if (/changed elsewhere|archived|pending/.test(e.message) || /изменён/.test(e.message)) {
+      const message = e.message;
+      await reloadEditor();
+      toast(message);
+      return;
+    }
+    throw e;
+  }
+  await reloadEditor();
+  toast(tx('Question saved.'));
 }
 async function upload() {
   modal(
@@ -1756,7 +2124,7 @@ function reportQuestionTable() {
       const a = report.answers.filter((x) => x.task_id === q.id),
         c = a.filter((x) => x.correct).length;
       return tr([
-        ui`Q${i + 1} · ${esc(q.title)}`,
+        ui`Q${i + 1} · ${esc(q.title)}${q.version ? ` · v${q.version}` : ''}`,
         esc(q.type),
         a.length,
         c,

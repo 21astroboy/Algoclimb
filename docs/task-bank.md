@@ -33,6 +33,7 @@ An existing malformed file is an error, not a reason to rely on the next fallbac
 | `block` | Optional string grouping questions into a reusable set. |
 | `hint` | Optional author hint; also used by some generated answer descriptions. Put essential instructions in `prompt`. |
 | `figure` | Optional inline SVG string displayed above the question; use trusted bank content. |
+| `version`, `archived` | Managed by the workspace editor for personal sets; ignored/overwritten on import. `version` is stored in session snapshots; archived questions are hidden from new selection. |
 
 The JSON below shows one object at a time. Put objects inside `[` and `]`, separated
 by commas, to create a complete bank. Do not add comments or trailing commas to JSON.

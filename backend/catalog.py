@@ -46,6 +46,9 @@ def metadata(tasks, title=None, source="library"):
         "source": source,
         "sections": sorted({section_for(t) for t in tasks}),
         "sets": list(sets.values()),
-        "questions": [{"id": t["id"], "title": t["title"], "type": t["type"]} for t in tasks],
+        "questions": [
+            {"id": t["id"], "title": t["title"], "type": t["type"], "version": t.get("version", 1)}
+            for t in tasks
+        ],
         "provenance": "recorded",
     }

@@ -5,6 +5,7 @@ import copy
 import secrets
 import time
 import unittest
+from typing import ClassVar
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
@@ -43,6 +44,11 @@ class WorkspaceTests(unittest.TestCase):
         ids = [cls.uid, *cls.teachers]
         for uid in ids:
             accounts.revoke_all(uid)
+            db._exec(
+                "DELETE FROM teacher_set_versions WHERE set_id IN"
+                " (SELECT id FROM teacher_sets WHERE owner_id=?)",
+                (uid,),
+            )
             for table, col in (
                 ("users", "id"),
                 ("account_tokens", "user_id"),
@@ -313,7 +319,9 @@ class WorkspaceTests(unittest.TestCase):
         self.client.post(
             "/api/workspace/admin/users/" + u["id"], json={"sections": []}
         ).raise_for_status()
-        self.assertEqual(c.get("/api/workspace/catalog").json()["tasks"], [])
+        self.assertNotIn(
+            task["id"], {t["id"] for t in c.get("/api/workspace/catalog").json()["tasks"]}
+        )
 
     def test_api_keys_ownership_expiry_and_revocation(self):
         c, u, _ = self.teacher()
@@ -803,6 +811,308 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(
             self.client.get("/export/analytics.xlsx", params={"key": main.TEACHER_KEY}).status_code,
             403,
+        )
+
+    EDITOR_TASKS: ClassVar[dict] = {
+        "choice": {
+            "type": "choice",
+            "title": "Pick one",
+            "prompt": "Which is right?",
+            "options": ["A", "B", "C"],
+            "answer": 1,
+        },
+        "graph": {
+            "type": "graph",
+            "title": "Draw a path",
+            "prompt": "Connect",
+            "nodes": ["A", "B", "C"],
+            "requiredEdges": [["A", "B"], ["B", "C"]],
+        },
+        "property": {
+            "type": "graph",
+            "title": "Any cycle",
+            "prompt": "Draw a cycle",
+            "nodes": ["A", "B", "C"],
+            "graphKind": "anyCycle",
+            "example": [["A", "B"], ["B", "C"], ["A", "C"]],
+        },
+        "mst": {
+            "type": "graph",
+            "title": "MST",
+            "prompt": "Minimum tree",
+            "weighted": True,
+            "nodes": ["A", "B", "C"],
+            "refEdges": [["A", "B", 1], ["B", "C", 2], ["A", "C", 5]],
+        },
+        "order": {
+            "type": "order",
+            "title": "BFS",
+            "prompt": "Traverse",
+            "nodes": ["A", "B", "C"],
+            "edges": [["A", "B"], ["A", "C"]],
+            "start": "A",
+            "mode": "bfs",
+        },
+        "sort": {
+            "type": "sort",
+            "title": "Bubble",
+            "prompt": "Sort",
+            "array": [3, 1, 2],
+            "algo": "bubble",
+            "steps": 1,
+        },
+        "blank": {
+            "type": "blank",
+            "title": "Blank",
+            "prompt": "Fill",
+            "template": "x = ___",
+            "blanks": [{"answer": "1", "alts": ["one"]}],
+        },
+    }
+
+    def editor_set(self, client, section="graphs"):
+        r = client.post("/api/workspace/sets", json={"title": "Draft", "section": section})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["set_id"]
+
+    def test_editor_creates_edits_and_archives_every_question_type(self):
+        c, _u, _ = self.teacher(["graphs"])
+        set_id = self.editor_set(c)
+        base = f"/api/workspace/sets/{set_id}/tasks"
+        created = {}
+        for name, task in self.EDITOR_TASKS.items():
+            r = c.post(base, json={"task": task})
+            self.assertEqual(r.status_code, 200, (name, r.text))
+            self.assertEqual(r.json()["task"]["version"], 1)
+            created[name] = r.json()["task"]
+        catalog = {t["id"]: t for t in c.get("/api/workspace/catalog").json()["tasks"]}
+        for task in created.values():
+            self.assertTrue(catalog[task["id"]]["editable"])
+        # Edit: version grows, id stays stable, unchanged fields survive.
+        edited = {**self.EDITOR_TASKS["choice"], "answer": 2, "title": "Pick one, fixed"}
+        r = c.post(f"{base}/{created['choice']['id']}", json={"task": edited, "base_version": 1})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["task"]["version"], r.json()["task"]["answer"]), (2, 2))
+        full = c.get(f"/api/workspace/sets/{set_id}").json()
+        self.assertEqual(len(full["tasks"]), 7)
+        self.assertEqual(full["revision"], 9)
+        # Archive hides the question from new selection but keeps it in the editor.
+        r = c.post(
+            f"{base}/{created['sort']['id']}/archive", json={"base_version": 1, "archived": True}
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        ids = {t["id"] for t in c.get("/api/workspace/catalog").json()["tasks"]}
+        self.assertNotIn(created["sort"]["id"], ids)
+        self.assertIn(created["choice"]["id"], ids)
+        archived = [
+            t for t in c.get(f"/api/workspace/sets/{set_id}").json()["tasks"] if t.get("archived")
+        ]
+        self.assertEqual([t["id"] for t in archived], [created["sort"]["id"]])
+        # An archived question cannot be edited until restored; restore bumps the version again.
+        r = c.post(
+            f"{base}/{created['sort']['id']}",
+            json={"task": self.EDITOR_TASKS["sort"], "base_version": 2},
+        )
+        self.assertEqual(r.status_code, 409, r.text)
+        r = c.post(
+            f"{base}/{created['sort']['id']}/archive", json={"base_version": 2, "archived": False}
+        )
+        self.assertEqual((r.status_code, r.json()["task"]["version"]), (200, 3))
+        self.assertIn(
+            created["sort"]["id"],
+            {t["id"] for t in c.get("/api/workspace/catalog").json()["tasks"]},
+        )
+        # Every revision is kept.
+        versions = db._all("SELECT revision FROM teacher_set_versions WHERE set_id=?", (set_id,))
+        self.assertEqual(len(versions), 11)
+
+    def test_editor_checks_answer_key_and_preview_for_every_type(self):
+        c, _u, _ = self.teacher(["graphs"])
+        for name, task in self.EDITOR_TASKS.items():
+            r = c.post("/api/workspace/tasks/check", json={"task": task})
+            self.assertEqual(r.status_code, 200, (name, r.text))
+            data = r.json()
+            self.assertEqual(data["reference"], "accepted")
+            self.assertEqual(data["student"]["type"], task["type"])
+            self.assertTrue(data["answer"])
+            # The student view never contains the answer key.
+            for secret_key in ("answer", "expected", "requiredEdges", "example", "alts"):
+                self.assertNotIn(secret_key, data["student"])
+        bad = {
+            "choice": {**self.EDITOR_TASKS["choice"], "answer": 3},
+            "graph": {**self.EDITOR_TASKS["graph"], "requiredEdges": [["A", "Z"]]},
+            "property": {**self.EDITOR_TASKS["property"], "example": [["A", "B"]]},
+            "property-missing": {
+                k: v for k, v in self.EDITOR_TASKS["property"].items() if k != "example"
+            },
+            "mst": {**self.EDITOR_TASKS["mst"], "refEdges": [["A", "B", 1]]},
+            "order": {**self.EDITOR_TASKS["order"], "start": "Z"},
+            "sort": {**self.EDITOR_TASKS["sort"], "steps": 3},
+            "blank": {**self.EDITOR_TASKS["blank"], "template": "x = ___ + ___"},
+            "unknown field": {**self.EDITOR_TASKS["choice"], "evil": 1},
+            "type": {**self.EDITOR_TASKS["choice"], "type": "essay"},
+        }
+        for name, task in bad.items():
+            r = c.post("/api/workspace/tasks/check", json={"task": task})
+            self.assertEqual(r.status_code, 400, (name, r.text))
+        # Saving applies the same checks and stores nothing on failure.
+        set_id = self.editor_set(c)
+        for name, task in bad.items():
+            r = c.post(f"/api/workspace/sets/{set_id}/tasks", json={"task": task})
+            self.assertEqual(r.status_code, 400, (name, r.text))
+        self.assertEqual(c.get(f"/api/workspace/sets/{set_id}").json()["tasks"], [])
+
+    def test_editor_never_overwrites_foreign_or_shared_sets(self):
+        owner, owner_user, _ = self.teacher(["graphs"])
+        other, _, _ = self.teacher(["graphs"])
+        set_id = self.editor_set(owner)
+        task = owner.post(
+            f"/api/workspace/sets/{set_id}/tasks", json={"task": self.EDITOR_TASKS["choice"]}
+        ).json()["task"]
+        url = f"/api/workspace/sets/{set_id}/tasks"
+        body = {"task": {**self.EDITOR_TASKS["choice"], "title": "Hijacked"}, "base_version": 1}
+        # Another teacher and even the administrator cannot see or change a personal draft.
+        for client in (other, self.client):
+            self.assertEqual(client.get(f"/api/workspace/sets/{set_id}").status_code, 404)
+            self.assertEqual(client.post(url, json=body).status_code, 404)
+            self.assertEqual(client.post(f"{url}/{task['id']}", json=body).status_code, 404)
+            self.assertEqual(
+                client.post(
+                    f"{url}/{task['id']}/archive", json={"base_version": 1, "archived": True}
+                ).status_code,
+                404,
+            )
+        self.assertNotIn(set_id, [s["id"] for s in other.get("/api/workspace/sets").json()])
+        # Subject access is rechecked on the server.
+        self.client.post(
+            "/api/workspace/admin/users/" + owner_user["id"], json={"sections": ["oop"]}
+        ).raise_for_status()
+        self.assertEqual(owner.post(f"{url}/{task['id']}", json=body).status_code, 403)
+        self.client.post(
+            "/api/workspace/admin/users/" + owner_user["id"], json={"sections": ["graphs"]}
+        ).raise_for_status()
+        # Publication request freezes the draft; approval makes it shared and read-only.
+        r = owner.post(
+            "/api/workspace/requests",
+            json={"kind": "publish", "set_id": set_id, "message": "Please publish"},
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(owner.post(f"{url}/{task['id']}", json=body).status_code, 409)
+        self.assertFalse(owner.get(f"/api/workspace/sets/{set_id}").json()["editable"])
+        request_id = owner.get("/api/workspace/requests").json()[0]["id"]
+        self.client.post(
+            f"/api/workspace/admin/requests/{request_id}", json={"status": "approved"}
+        ).raise_for_status()
+        for client in (owner, other, self.client):
+            self.assertEqual(client.post(f"{url}/{task['id']}", json=body).status_code, 403)
+            self.assertEqual(client.post(url, json=body).status_code, 403)
+        listing = {s["id"]: s for s in other.get("/api/workspace/sets").json()}
+        self.assertFalse(listing[set_id]["editable"])
+        self.assertEqual(other.get(f"/api/workspace/sets/{set_id}").status_code, 404)
+        catalog = {t["id"]: t for t in other.get("/api/workspace/catalog").json()["tasks"]}
+        self.assertFalse(catalog[task["id"]]["editable"])
+        self.assertEqual(catalog[task["id"]]["title"], self.EDITOR_TASKS["choice"]["title"])
+        # A shared set can be copied into a personal draft that the copier may edit.
+        r = other.post(f"/api/workspace/sets/{set_id}/duplicate", json={})
+        self.assertEqual(r.status_code, 200, r.text)
+        copy_id = r.json()["set_id"]
+        copied = other.get(f"/api/workspace/sets/{copy_id}").json()
+        self.assertTrue(copied["editable"])
+        self.assertEqual(len(copied["tasks"]), 1)
+        self.assertNotEqual(copied["tasks"][0]["id"], task["id"])
+        r = other.post(
+            f"/api/workspace/sets/{copy_id}/tasks/{copied['tasks'][0]['id']}",
+            json={"task": body["task"], "base_version": 1},
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        # The original is untouched.
+        self.assertEqual(
+            owner.get(f"/api/workspace/sets/{set_id}").json()["tasks"][0]["title"],
+            self.EDITOR_TASKS["choice"]["title"],
+        )
+
+    def test_editor_stale_edits_are_rejected_instead_of_overwriting(self):
+        c, _u, _ = self.teacher(["graphs"])
+        set_id = self.editor_set(c)
+        base = f"/api/workspace/sets/{set_id}/tasks"
+        task = c.post(base, json={"task": self.EDITOR_TASKS["choice"]}).json()["task"]
+        first = {**self.EDITOR_TASKS["choice"], "title": "First editor"}
+        second = {**self.EDITOR_TASKS["choice"], "title": "Second editor"}
+        url = f"{base}/{task['id']}"
+        self.assertEqual(c.post(url, json={"task": first, "base_version": 1}).status_code, 200)
+        r = c.post(url, json={"task": second, "base_version": 1})
+        self.assertEqual(r.status_code, 409, r.text)
+        r = c.post(f"{url}/archive", json={"base_version": 1, "archived": True})
+        self.assertEqual(r.status_code, 409, r.text)
+        for missing in ({}, {"base_version": "1"}, {"base_version": 0}):
+            self.assertEqual(c.post(url, json={"task": second, **missing}).status_code, 400)
+        stored = c.get(f"/api/workspace/sets/{set_id}").json()["tasks"][0]
+        self.assertEqual((stored["title"], stored["version"]), ("First editor", 2))
+        self.assertNotIn("archived", stored)
+        # Two concurrent writers: exactly one wins, the other is told to reload.
+        import threading
+
+        results = []
+
+        def write(title):
+            client = TestClient(main.app)
+            client.cookies.update(c.cookies)
+            body = {"task": {**self.EDITOR_TASKS["choice"], "title": title}, "base_version": 2}
+            results.append(client.post(url, json=body).status_code)
+            client.close()
+
+        threads = [threading.Thread(target=write, args=(f"Writer {i}",)) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(results), [200, 409, 409, 409])
+        final = c.get(f"/api/workspace/sets/{set_id}").json()["tasks"][0]
+        self.assertEqual(final["version"], 3)
+
+    def test_edits_do_not_change_snapshots_of_held_sessions(self):
+        c, _u, _ = self.teacher(["graphs"])
+        set_id = self.editor_set(c)
+        base = f"/api/workspace/sets/{set_id}/tasks"
+        task = c.post(base, json={"task": self.EDITOR_TASKS["choice"]}).json()["task"]
+
+        def hold():
+            rid = c.post("/api/workspace/rooms", json={}).json()["id"]
+            r = c.post(
+                f"/api/workspace/rooms/{rid}/settings",
+                json={"title": "Held", "taskIds": [task["id"]]},
+            )
+            self.assertEqual(r.status_code, 200, r.text)
+            self.run_and_finish(c, rid, test=False)
+            sid = main.rooms[rid].session["id"]
+            for table, col in (
+                ("results", "session_id"),
+                ("attendance", "session_id"),
+                ("session_owners", "session_id"),
+                ("sessions", "id"),
+            ):
+                self.addCleanup(db._exec, f"DELETE FROM {table} WHERE {col}=?", (sid,))
+            return sid
+
+        first = hold()
+        r = c.post(
+            f"{base}/{task['id']}",
+            json={"task": {**self.EDITOR_TASKS["choice"], "answer": 2}, "base_version": 1},
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        second = hold()
+        old = c.get(f"/api/workspace/sessions/{first}").json()["questions"][0]
+        new = c.get(f"/api/workspace/sessions/{second}").json()["questions"][0]
+        self.assertEqual((old["version"], old["answer"], old["correctAnswer"]), (1, 1, "B"))
+        self.assertEqual((new["version"], new["answer"], new["correctAnswer"]), (2, 2, "C"))
+        # Archiving after the session does not alter the held report either.
+        c.post(
+            f"{base}/{task['id']}/archive", json={"base_version": 2, "archived": True}
+        ).raise_for_status()
+        again = c.get(f"/api/workspace/sessions/{first}").json()["questions"][0]
+        self.assertEqual((again["version"], again["correctAnswer"]), (1, "B"))
+        self.assertNotIn(
+            task["id"], {t["id"] for t in c.get("/api/workspace/catalog").json()["tasks"]}
         )
 
     def test_feedback_hidden_and_snapshots_are_independent(self):
